@@ -128,6 +128,90 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 	}
 }
 
+func TestMoveUsesTargetRoot(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	mediaDir := filepath.Join(dir, "media")
+	targetDir := filepath.Join(dir, "organized")
+	for _, p := range []string{filepath.Join(dataDir, "sources"), mediaDir, targetDir} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "sources", "ABC-124.json"),
+		[]byte(`{"title":"目标位置测试","release_date":"2025-01-02","studio":"STUDIO"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(mediaDir, "ABC-124 [1080p].mkv")
+	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	settings, err := st.GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := make([]config.Source, 0, 1)
+	for _, source := range settings.Sources {
+		if source.ID == "local" {
+			local = append(local, source)
+		}
+	}
+	settings.Sources = local
+	if err := st.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{DataDir: dataDir}
+	e := New(cfg, st)
+	lib := &model.Library{
+		Name: "move", RootPath: mediaDir, TargetRoot: targetDir, MoveMode: "move",
+		Automation: "scrape", WriteNFO: true, Templates: model.StringMap{},
+	}
+	libID, err := st.CreateLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := func(string) {}
+	if _, err := e.handleScan(context.Background(),
+		&model.Task{ID: 1, Type: "scan_library", Payload: model.JSONMap{"library_id": float64(libID)}}, log); err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := st.ListMediaFiles(store.MediaFilter{LibraryID: libID})
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files = %d, %v", len(files), err)
+	}
+	if _, err := e.handleScrape(context.Background(), &model.Task{
+		ID: 2, Type: "scrape", Payload: model.JSONMap{"number": "ABC-124", "media_file_id": float64(files[0].ID)},
+	}, log); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.handleOrganize(context.Background(),
+		&model.Task{ID: 3, Type: "organize", Payload: model.JSONMap{"media_file_id": float64(files[0].ID)}}, log); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(targetDir, "STUDIO", "ABC-124", "ABC-124.mkv")
+	if _, err := os.Stat(moved); err != nil {
+		t.Fatalf("文件未移动到目标位置: %v", err)
+	}
+	if _, err := os.Stat(video); !os.IsNotExist(err) {
+		t.Fatalf("源文件仍在: %v", err)
+	}
+
+	// 移动模式缺少目标位置时，实际整理必须拒绝。
+	lib.ID = libID
+	lib.TargetRoot = ""
+	if err := st.UpdateLibrary(lib); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.organizer.Organize(context.Background(), files[0].ID, log); err == nil {
+		t.Fatal("move 模式缺少目标位置时仍完成整理")
+	}
+}
+
 func TestFeedFeedFetch(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "data"))

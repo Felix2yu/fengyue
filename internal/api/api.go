@@ -309,16 +309,35 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 	f, err := s.static.Open(path)
 	if err == nil {
 		_ = f.Close()
+		if path == "index.html" {
+			s.writeIndex(w)
+			return
+		}
 		http.FileServer(http.FS(s.static)).ServeHTTP(w, r)
 		return
 	}
-	// SPA catch-all：非资源请求回退到 index.html。
+	// SPA catch-all：非资源请求直接回退到 index.html。
+	// 不能借 FileServer 改写路径请求 /index.html —— 它会 301 到 ./，把 /libraries 冲成 /。
 	if ext := filepath.Ext(path); ext == "" {
-		r2 := r.Clone(r.Context())
-		r2.URL.Path = "/index.html"
-		r2.URL.RawPath = ""
-		http.FileServer(http.FS(s.static)).ServeHTTP(w, r2)
+		s.writeIndex(w)
 		return
 	}
 	http.NotFound(w, r)
+}
+
+func (s *Server) writeIndex(w http.ResponseWriter) {
+	f, err := s.static.Open("index.html")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "前端入口不可用")
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }

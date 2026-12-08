@@ -44,7 +44,7 @@ func New(cfg config.Config, st *store.Store) *Engine {
 		store:     st,
 		scraper:   scraper,
 		resources: res,
-		organizer: organize.New(st, res),
+		organizer: organize.New(st, res, cfg.SafeDirs...),
 		feeds:     feed.New(st),
 		stop:      make(chan struct{}),
 	}

@@ -46,6 +46,8 @@ make web                         # 另一个终端启动前端开发服务器 :5
 | `PUID` / `PGID` | `1000` / `1000` | 由公共基镜用于对齐宿主目录属主 |
 | `FENGYUE_CDP_URL` | 空 | 可选外部浏览器 CDP 端点；留空时内置站点只走直连。Chromium 不进入本应用镜像 |
 
+`FENGYUE_SAFE_DIRS` 支持空格或逗号分隔；文件浏览弹窗会列出全部安全目录根及其子目录。媒体库的 `move` 模式必须指定 `target_root`（Web 界面「整理目标位置」），路径模板相对该目录落盘；其他模式留空则沿用根目录。前端页面路径会写入 URL（如 `/libraries?q=xxx`），刷新后恢复当前页面与筛选状态。
+
 热配置通过 `GET/PATCH /api/config` 修改并立即生效：`sources`（来源列表）、`content_routes`、`field_priority`、`field_blacklist`、`scraping`、`worker`、`feature_tags`、`media_extensions`、`default_templates`。
 
 示例：添加 HTTP JSON 来源

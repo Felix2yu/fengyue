@@ -41,8 +41,13 @@ function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
+function tabFromPath(): Tab {
+  const segment = window.location.pathname.split('/').filter(Boolean)[0];
+  return navItems.some((item) => item.id === segment) ? (segment as Tab) : 'overview';
+}
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>(tabFromPath);
   const [ready, setReady] = useState(false);
   const [needsLogin, setNeedsLogin] = useState(false);
   const [token, setToken] = useState('');
@@ -62,6 +67,15 @@ export default function App() {
   }, []);
 
   const current = navItems.find((item) => item.id === tab) ?? navItems[0];
+
+  useEffect(() => {
+    if (tabFromPath() !== tab) {
+      window.history.replaceState(window.history.state, '', `/${tab}`);
+    }
+    const onPop = () => setTab(tabFromPath());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [tab]);
 
   useEffect(() => {
     if (!toast) return;
@@ -102,6 +116,7 @@ export default function App() {
   }, [ready, needsLogin]);
 
   const navigate = (next: Tab) => {
+    if (next !== tab) window.history.pushState(null, '', `/${next}`);
     setTab(next);
     setSidebarOpen(false);
   };

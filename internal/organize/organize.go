@@ -3,6 +3,7 @@ package organize
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -10,7 +11,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
+	"github.com/Felix2yu/fengyue/internal/config"
 	"github.com/Felix2yu/fengyue/internal/model"
 	"github.com/Felix2yu/fengyue/internal/resource"
 	"github.com/Felix2yu/fengyue/internal/store"
@@ -19,10 +22,12 @@ import (
 type Service struct {
 	store     *store.Store
 	resources *resource.Store
+	safeDirs  []string
 }
 
-func New(st *store.Store, res *resource.Store) *Service {
-	return &Service{store: st, resources: res}
+// New 接收冷配置的安全目录边界；省略参数时不做边界检查（兼容旧调用方）。
+func New(st *store.Store, res *resource.Store, safeDirs ...string) *Service {
+	return &Service{store: st, resources: res, safeDirs: append([]string(nil), safeDirs...)}
 }
 
 var tokenPattern = regexp.MustCompile(`\{([a-z_]+)\??\}`)
@@ -109,7 +114,7 @@ func (s *Service) Organize(ctx context.Context, mediaFileID int64, log func(stri
 		}
 		fields[k] = sanitize(fields[k])
 	}
-	root, err := filepath.Abs(lib.RootPath)
+	root, err := s.targetRoot(lib)
 	if err != nil {
 		return result, err
 	}
@@ -177,6 +182,25 @@ func (s *Service) Organize(ctx context.Context, mediaFileID int64, log func(stri
 	return result, nil
 }
 
+// targetRoot 返回本次整理真正落盘的根目录：优先使用库中登记的整理目标位置。
+func (s *Service) targetRoot(lib *model.Library) (string, error) {
+	raw := strings.TrimSpace(lib.TargetRoot)
+	if raw == "" {
+		if lib.MoveMode == "move" {
+			return "", fmt.Errorf("媒体库「%s」未配置移动目标位置，无法整理", lib.Name)
+		}
+		raw = lib.RootPath
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", err
+	}
+	if len(s.safeDirs) > 0 && !config.IsPathAllowed(s.safeDirs, abs) {
+		return "", fmt.Errorf("整理目标位置不在安全目录内: %s", abs)
+	}
+	return abs, nil
+}
+
 func placeFile(src, dst, mode string) (string, error) {
 	if samePath(src, dst) {
 		return src, nil
@@ -192,7 +216,16 @@ func placeFile(src, dst, mode string) (string, error) {
 	case "symlink":
 		return dst, os.Symlink(src, dst)
 	default:
-		return dst, os.Rename(src, dst)
+		// move：目标常位于另一个挂载点，跨设备时退化为复制 + 删除源文件。
+		if err := os.Rename(src, dst); err != nil {
+			if !errors.Is(err, syscall.EXDEV) {
+				return "", err
+			}
+			if err := copyFile(src, dst); err != nil {
+				return "", err
+			}
+		}
+		return dst, nil
 	}
 }
 

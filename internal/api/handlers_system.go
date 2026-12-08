@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/config"
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
@@ -99,13 +100,29 @@ type fileEntry struct {
 }
 
 func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
+	if len(s.cfg.SafeDirs) == 0 {
+		writeError(w, http.StatusInternalServerError, "没有配置安全目录")
+		return
+	}
+	// roots 暴露全部安全目录根，前端据此列出可进入的目录，而不是固定停在第一个根。
+	roots := make([]string, 0, len(s.cfg.SafeDirs))
+	for _, dir := range s.cfg.SafeDirs {
+		if dir == "ALLOW_ALL" {
+			continue
+		}
+		if root, err := filepath.Abs(dir); err == nil {
+			roots = append(roots, root)
+		}
+	}
 	raw := r.URL.Query().Get("path")
 	if raw == "" {
-		if len(s.cfg.SafeDirs) == 0 {
-			writeError(w, http.StatusInternalServerError, "没有配置安全目录")
-			return
+		raw = string(filepath.Separator)
+		for _, root := range roots {
+			if info, err := os.Stat(root); err == nil && info.IsDir() {
+				raw = root
+				break
+			}
 		}
-		raw = s.cfg.SafeDirs[0]
 	}
 	abs, err := filepath.Abs(raw)
 	if err != nil {
@@ -144,24 +161,11 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"path": abs, "entries": out})
+	writeJSON(w, http.StatusOK, map[string]any{"path": abs, "roots": roots, "entries": out})
 }
 
 func (s *Server) pathAllowed(abs string) bool {
-	if len(s.cfg.SafeDirs) == 1 && s.cfg.SafeDirs[0] == "ALLOW_ALL" {
-		return true
-	}
-	for _, dir := range s.cfg.SafeDirs {
-		root, err := filepath.Abs(dir)
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(root, abs)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
+	return config.IsPathAllowed(s.cfg.SafeDirs, abs)
 }
 
 func (s *Server) handleResource(w http.ResponseWriter, r *http.Request) {

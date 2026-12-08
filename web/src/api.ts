@@ -40,6 +40,7 @@ export interface Library {
   id: number;
   name: string;
   root_path: string;
+  target_root: string;
   templates: Record<string, string>;
   move_mode: string;
   automation: string;

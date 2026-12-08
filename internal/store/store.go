@@ -49,6 +49,32 @@ func (s *Store) migrate() error {
 	if _, err := s.DB.Exec(schema); err != nil {
 		return fmt.Errorf("数据库迁移失败: %w", err)
 	}
+	// CREATE TABLE IF NOT EXISTS 不会给既有库补列，按列信息幂等升级。
+	rows, err := s.DB.Query(`PRAGMA table_info(libraries)`)
+	if err != nil {
+		return fmt.Errorf("检查 libraries 表结构失败: %w", err)
+	}
+	hasTargetRoot := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("读取 libraries 表结构失败: %w", err)
+		}
+		if name == "target_root" {
+			hasTargetRoot = true
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("关闭 libraries 表结构查询失败: %w", err)
+	}
+	if !hasTargetRoot {
+		if _, err := s.DB.Exec(`ALTER TABLE libraries ADD COLUMN target_root TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("迁移整理目标位置失败: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -84,6 +110,7 @@ CREATE TABLE IF NOT EXISTS libraries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   root_path TEXT NOT NULL UNIQUE,
+  target_root TEXT NOT NULL DEFAULT '',
   templates TEXT NOT NULL DEFAULT '{}',
   move_mode TEXT NOT NULL DEFAULT 'move',
   automation TEXT NOT NULL DEFAULT 'register',

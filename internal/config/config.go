@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Source 是一个可配置元数据来源。file 类型读取目录内 JSON，http 类型请求 JSON API。
@@ -253,7 +254,11 @@ func envOr(name, fallback string) string {
 }
 
 func splitList(v string) []string {
-	parts := strings.Split(v, ",")
+	// FENGYUE_SAFE_DIRS 约定用空格或逗号分隔（见 .env.example / README），
+	// 只按逗号切会把 "/app/data /media" 当成单个不存在的路径。
+	parts := strings.FieldsFunc(v, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p = strings.TrimSpace(p); p != "" {
@@ -261,4 +266,29 @@ func splitList(v string) []string {
 		}
 	}
 	return out
+}
+
+// IsPathAllowed 判断绝对路径是否落在安全目录内。ALLOW_ALL 关闭边界；
+// 空列表视为无边界，供尚未注入冷配置的测试与内嵌调用方使用。
+func IsPathAllowed(safeDirs []string, abs string) bool {
+	if len(safeDirs) == 0 {
+		return true
+	}
+	if len(safeDirs) == 1 && safeDirs[0] == "ALLOW_ALL" {
+		return true
+	}
+	for _, dir := range safeDirs {
+		if dir == "ALLOW_ALL" {
+			continue
+		}
+		root, err := filepath.Abs(dir)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(root, abs)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }

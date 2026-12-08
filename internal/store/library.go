@@ -8,13 +8,13 @@ import (
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
-const libraryCols = `id,name,root_path,templates,move_mode,automation,auto_organize,write_nfo,
+const libraryCols = `id,name,root_path,target_root,templates,move_mode,automation,auto_organize,write_nfo,
 copy_resources,skip_patterns,trailer_pattern,min_file_size,subtitle_extensions,created_at,updated_at`
 
 func scanLibrary(row scanner) (*model.Library, error) {
 	var l model.Library
 	var auto, nfo, copy int
-	err := row.Scan(&l.ID, &l.Name, &l.RootPath, &l.Templates, &l.MoveMode, &l.Automation,
+	err := row.Scan(&l.ID, &l.Name, &l.RootPath, &l.TargetRoot, &l.Templates, &l.MoveMode, &l.Automation,
 		&auto, &nfo, &copy, &l.SkipPatterns, &l.TrailerPattern, &l.MinFileSize,
 		&l.SubtitleExts, &l.CreatedAt, &l.UpdatedAt)
 	if err != nil {
@@ -27,9 +27,9 @@ func scanLibrary(row scanner) (*model.Library, error) {
 func (s *Store) CreateLibrary(l *model.Library) (int64, error) {
 	ts := now()
 	l.CreatedAt, l.UpdatedAt = ts, ts
-	res, err := s.DB.Exec(`INSERT INTO libraries(name,root_path,templates,move_mode,automation,auto_organize,
+	res, err := s.DB.Exec(`INSERT INTO libraries(name,root_path,target_root,templates,move_mode,automation,auto_organize,
 		write_nfo,copy_resources,skip_patterns,trailer_pattern,min_file_size,subtitle_extensions,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, l.Name, l.RootPath, l.Templates, l.MoveMode, l.Automation,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, l.Name, l.RootPath, l.TargetRoot, l.Templates, l.MoveMode, l.Automation,
 		boolInt(l.AutoOrganize), boolInt(l.WriteNFO), boolInt(l.CopyResources), l.SkipPatterns,
 		l.TrailerPattern, l.MinFileSize, l.SubtitleExts, ts, ts)
 	if err != nil {
@@ -61,9 +61,9 @@ func (s *Store) ListLibraries() ([]model.Library, error) {
 
 func (s *Store) UpdateLibrary(l *model.Library) error {
 	l.UpdatedAt = now()
-	_, err := s.DB.Exec(`UPDATE libraries SET name=?,root_path=?,templates=?,move_mode=?,automation=?,
+	_, err := s.DB.Exec(`UPDATE libraries SET name=?,root_path=?,target_root=?,templates=?,move_mode=?,automation=?,
 		auto_organize=?,write_nfo=?,copy_resources=?,skip_patterns=?,trailer_pattern=?,min_file_size=?,
-		subtitle_extensions=?,updated_at=? WHERE id=?`, l.Name, l.RootPath, l.Templates, l.MoveMode,
+		subtitle_extensions=?,updated_at=? WHERE id=?`, l.Name, l.RootPath, l.TargetRoot, l.Templates, l.MoveMode,
 		l.Automation, boolInt(l.AutoOrganize), boolInt(l.WriteNFO), boolInt(l.CopyResources),
 		l.SkipPatterns, l.TrailerPattern, l.MinFileSize, l.SubtitleExts, l.UpdatedAt, l.ID)
 	return err

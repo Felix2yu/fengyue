@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"path/filepath"
+	"strings"
 
 	"github.com/Felix2yu/fengyue/internal/model"
 	"github.com/Felix2yu/fengyue/internal/store"
@@ -20,6 +22,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name           string           `json:"name"`
 		RootPath       string           `json:"root_path"`
+		TargetRoot     string           `json:"target_root"`
 		Templates      model.StringMap  `json:"templates"`
 		MoveMode       string           `json:"move_mode"`
 		Automation     string           `json:"automation"`
@@ -38,6 +41,18 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	if req.Name == "" || req.RootPath == "" {
 		writeError(w, http.StatusBadRequest, "name 与 root_path 必填")
 		return
+	}
+	if req.TargetRoot != "" {
+		abs, err := filepath.Abs(req.TargetRoot)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if !s.pathAllowed(abs) {
+			writeError(w, http.StatusBadRequest, "整理目标位置不在安全目录内")
+			return
+		}
+		req.TargetRoot = abs
 	}
 	cfg, err := s.store.GetSettings()
 	if err != nil {
@@ -58,7 +73,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		req.SubtitleExts = model.StringList(cfg.SubtitleExts)
 	}
 	lib := model.Library{
-		Name: req.Name, RootPath: req.RootPath, Templates: req.Templates,
+		Name: req.Name, RootPath: req.RootPath, TargetRoot: req.TargetRoot, Templates: req.Templates,
 		MoveMode: req.MoveMode, Automation: req.Automation, AutoOrganize: req.AutoOrganize,
 		WriteNFO: writeNFO, CopyResources: copyResources, SkipPatterns: req.SkipPatterns,
 		TrailerPattern: req.TrailerPattern, MinFileSize: req.MinFileSize, SubtitleExts: req.SubtitleExts,
@@ -68,6 +83,14 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	if lib.MoveMode == "" {
 		lib.MoveMode = "move"
+	}
+	if lib.MoveMode == "move" && lib.TargetRoot == "" {
+		if req.MoveMode == "move" {
+			writeError(w, http.StatusBadRequest, "move 模式必须指定整理目标位置 target_root")
+			return
+		}
+		// 兼容未显式声明 move_mode 的旧调用方：沿用根目录作为整理目标。
+		lib.TargetRoot = lib.RootPath
 	}
 	if lib.Automation == "" {
 		lib.Automation = "register"
@@ -97,6 +120,22 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lib.ID = id
+	if lib.TargetRoot != "" {
+		abs, err := filepath.Abs(lib.TargetRoot)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if !s.pathAllowed(abs) {
+			writeError(w, http.StatusBadRequest, "整理目标位置不在安全目录内")
+			return
+		}
+		lib.TargetRoot = abs
+	}
+	if lib.MoveMode == "move" && strings.TrimSpace(lib.TargetRoot) == "" {
+		writeError(w, http.StatusBadRequest, "move 模式必须指定整理目标位置 target_root")
+		return
+	}
 	if err := s.store.UpdateLibrary(lib); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

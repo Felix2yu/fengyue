@@ -24,6 +24,7 @@ import {
 type Draft = {
   name: string;
   root_path: string;
+  target_root: string;
   automation: string;
   move_mode: string;
   auto_organize: boolean;
@@ -39,6 +40,7 @@ function toDraft(lib: Library | null, settings: Settings | null): Draft {
   return {
     name: lib?.name ?? '',
     root_path: lib?.root_path ?? '',
+    target_root: lib?.target_root ?? '',
     automation: lib?.automation ?? 'register',
     move_mode: lib?.move_mode ?? 'move',
     auto_organize: lib?.auto_organize ?? false,
@@ -65,6 +67,8 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
   const [draft, setDraft] = useState<Draft>(toDraft(null, null));
   const [browsing, setBrowsing] = useState(false);
   const [browsePath, setBrowsePath] = useState('');
+  const [browseTarget, setBrowseTarget] = useState<'root_path' | 'target_root'>('root_path');
+  const [roots, setRoots] = useState<string[]>([]);
   const [entries, setEntries] = useState<{ name: string; path: string; is_dir: boolean }[]>([]);
   const [refresh, setRefresh] = useState(0);
 
@@ -83,6 +87,10 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
   };
 
   const save = async () => {
+    if (draft.move_mode === 'move' && !draft.target_root.trim()) {
+      notify('选择“移动”时必须指定整理目标位置');
+      return;
+    }
     let templates: Record<string, string>;
     try {
       templates = JSON.parse(draft.templates) as Record<string, string>;
@@ -93,6 +101,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
     const payload = {
       name: draft.name,
       root_path: draft.root_path,
+      target_root: draft.target_root.trim(),
       automation: draft.automation,
       move_mode: draft.move_mode,
       auto_organize: draft.auto_organize,
@@ -127,9 +136,11 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
     try {
       const res = await api<{
         path: string;
+        roots?: string[];
         entries: { name: string; path: string; is_dir: boolean }[];
       }>(`/api/files${path ? `?path=${encodeURIComponent(path)}` : ''}`);
       setBrowsePath(res.path);
+      setRoots(res.roots ?? []);
       setEntries(res.entries.filter((e) => e.is_dir));
     } catch (err) {
       notify((err as Error).message);
@@ -140,6 +151,12 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
     const trimmed = path.replace(/\/+$/, '');
     const index = trimmed.lastIndexOf('/');
     return index <= 0 ? '/' : trimmed.slice(0, index);
+  };
+
+  const openBrowser = (field: 'root_path' | 'target_root') => {
+    setBrowseTarget(field);
+    setBrowsing(true);
+    void browse(draft[field].trim() || undefined);
   };
 
   return (
@@ -181,6 +198,14 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                     >
                       {lib.root_path}
                     </div>
+                    {lib.target_root && (
+                      <div
+                        className="mt-1 truncate font-mono text-[11px] text-ink-mute"
+                        title={lib.target_root}
+                      >
+                        整理至 {lib.target_root}
+                      </div>
+                    )}
                   </div>
                   <div className="flex gap-1 opacity-70 transition-opacity group-hover:opacity-100">
                     <IconButton title="编辑" onClick={() => openEditor(lib)}>
@@ -300,7 +325,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                 </select>
               </Field>
               <div className="sm:col-span-2">
-                <Field label="根目录" hint="绝对路径，且必须位于安全目录内">
+                <Field label="扫描根目录" hint="绝对路径，且必须位于安全目录内">
                   <div className="flex gap-1.5">
                     <input
                       value={draft.root_path}
@@ -308,14 +333,23 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                       className="min-w-0 flex-1 font-mono text-[12px]"
                       placeholder="/media/library"
                     />
-                    <Button
-                      onClick={() => {
-                        setBrowsing(true);
-                        void browse();
-                      }}
-                    >
-                      浏览
-                    </Button>
+                    <Button onClick={() => openBrowser('root_path')}>浏览</Button>
+                  </div>
+                </Field>
+              </div>
+              <div className="sm:col-span-2">
+                <Field
+                  label="整理目标位置"
+                  hint={draft.move_mode === 'move' ? '“移动”必填' : '可选，留空沿用根目录'}
+                >
+                  <div className="flex gap-1.5">
+                    <input
+                      value={draft.target_root}
+                      onChange={(e) => setDraft({ ...draft, target_root: e.target.value })}
+                      className="min-w-0 flex-1 font-mono text-[12px]"
+                      placeholder="/media/organized"
+                    />
+                    <Button onClick={() => openBrowser('target_root')}>浏览</Button>
                   </div>
                 </Field>
               </div>
@@ -416,7 +450,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
             />
             <p className="mt-2 text-[11px] leading-5 text-ink-mute">
               占位符：{'{number}'} {'{title}'} {'{actor}'} {'{studio}'} {'{year}'} {'{cd?}'}{' '}
-              {'{sub?}'} {'{definition}'} {'{mosaic?}'}。整理目标必须位于库根目录内。
+              {'{sub?}'} {'{definition}'} {'{mosaic?}'}。整理目标必须位于安全目录内。
             </p>
           </div>
         </Modal>
@@ -432,7 +466,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
               <Button
                 variant="primary"
                 onClick={() => {
-                  setDraft({ ...draft, root_path: browsePath });
+                  setDraft((prev) => ({ ...prev, [browseTarget]: browsePath }));
                   setBrowsing(false);
                 }}
               >
@@ -441,6 +475,23 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
             </>
           }
         >
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-ink-mute">安全目录根</span>
+            {roots.length > 0 ? (
+              roots.map((root) => (
+                <Button
+                  key={root}
+                  size="sm"
+                  onClick={() => void browse(root)}
+                  className="font-mono"
+                >
+                  {root}
+                </Button>
+              ))
+            ) : (
+              <span className="text-[11px] text-ink-mute">未限制（ALLOW_ALL）</span>
+            )}
+          </div>
           <div className="mb-2 flex items-center gap-2">
             <Button
               size="sm"

@@ -36,6 +36,7 @@ import {
   SectionTitle,
   type Tone,
 } from '../components/ui';
+import { useUrlParams } from '../urlState';
 
 interface Detail {
   item: Metadata;
@@ -107,19 +108,31 @@ const contentTypeLabel: Record<string, string> = {
 };
 
 export default function MetadataPage({ notify }: { notify: (text: string) => void }) {
+  const [params, setParams] = useUrlParams();
+  const search = params.get('q') ?? '';
+  const number = params.get('number') ?? '';
+  const contentType = params.get('type') ?? '';
+  const actor = params.get('actor') ?? '';
+  const favorite = params.get('favorite') ?? '';
+  const sort = params.get('sort') || 'updated_at';
+  const order = params.get('order') || 'desc';
+  const offset = Math.max(0, Number(params.get('offset')) || 0);
+  const grid = params.get('view') !== 'list';
+  const selectedId = params.get('id');
+  const selected = selectedId ? Number(selectedId) || null : null;
+  const setSearch = (value: string) => setParams({ q: value, offset: undefined });
+  const setNumber = (value: string) => setParams({ number: value, offset: undefined });
+  const setContentType = (value: string) => setParams({ type: value, offset: undefined });
+  const setActor = (value: string) => setParams({ actor: value, offset: undefined });
+  const setFavorite = (value: string) => setParams({ favorite: value, offset: undefined });
+  const setSort = (value: string) => setParams({ sort: value });
+  const setOrder = (value: string) => setParams({ order: value });
+  const setOffset = (value: number) => setParams({ offset: value || undefined });
+  const setGrid = (value: boolean) => setParams({ view: value ? undefined : 'list' });
+  const setSelected = (value: number | null) => setParams({ id: value ?? undefined });
   const [items, setItems] = useState<Metadata[]>([]);
   const [total, setTotal] = useState(0);
-  const [search, setSearch] = useState('');
-  const [number, setNumber] = useState('');
-  const [contentType, setContentType] = useState('');
-  const [actor, setActor] = useState('');
-  const [favorite, setFavorite] = useState('');
-  const [sort, setSort] = useState('updated_at');
-  const [order, setOrder] = useState('desc');
-  const [offset, setOffset] = useState(0);
-  const [grid, setGrid] = useState(true);
   const [refresh, setRefresh] = useState(0);
-  const [selected, setSelected] = useState<number | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [locks, setLocks] = useState<string[]>([]);

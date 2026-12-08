@@ -2,13 +2,18 @@ import { useEffect, useState } from 'react';
 import { FileVideo, RefreshCw, Scissors, Trash2 } from 'lucide-react';
 import { api, query, shortTime, sizeText, type MediaFile, type Page } from '../api';
 import { Badge, Button, Empty, IconButton, PageToolbar, SearchField } from '../components/ui';
+import { useUrlParams } from '../urlState';
 
 export default function MediaPage({ notify }: { notify: (text: string) => void }) {
+  const [params, setParams] = useUrlParams();
+  const search = params.get('q') ?? '';
+  const definition = params.get('definition') ?? '';
+  const offset = Math.max(0, Number(params.get('offset')) || 0);
+  const setSearch = (value: string) => setParams({ q: value, offset: undefined });
+  const setDefinition = (value: string) => setParams({ definition: value, offset: undefined });
+  const setOffset = (value: number) => setParams({ offset: value || undefined });
   const [data, setData] = useState<MediaFile[]>([]);
   const [total, setTotal] = useState(0);
-  const [search, setSearch] = useState('');
-  const [definition, setDefinition] = useState('');
-  const [offset, setOffset] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const limit = 50;

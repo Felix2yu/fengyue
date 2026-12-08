@@ -19,6 +19,7 @@ import {
   PageToolbar,
   type Tone,
 } from '../components/ui';
+import { useUrlParams } from '../urlState';
 
 const statusTone: Record<string, Tone> = {
   pending: 'slate',
@@ -48,11 +49,15 @@ const typeLabel: Record<string, string> = {
 const taskTone = (status: string): Tone => statusTone[status] ?? 'slate';
 
 export default function TasksPage({ notify }: { notify: (text: string) => void }) {
+  const [params, setParams] = useUrlParams();
+  const status = params.get('status') ?? '';
+  const type = params.get('type') ?? '';
+  const offset = Math.max(0, Number(params.get('offset')) || 0);
+  const setStatus = (value: string) => setParams({ status: value, offset: undefined });
+  const setType = (value: string) => setParams({ type: value, offset: undefined });
+  const setOffset = (value: number) => setParams({ offset: value || undefined });
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [status, setStatus] = useState('');
-  const [type, setType] = useState('');
-  const [offset, setOffset] = useState(0);
   const [paused, setPaused] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [detail, setDetail] = useState<TaskItem | null>(null);

@@ -217,6 +217,7 @@ type Library struct {
 	ID             int64      `json:"id"`
 	Name           string     `json:"name"`
 	RootPath       string     `json:"root_path"`
+	TargetRoot     string     `json:"target_root"`
 	Templates      StringMap  `json:"templates"`
 	MoveMode       string     `json:"move_mode"`
 	Automation     string     `json:"automation"`
