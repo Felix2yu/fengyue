@@ -13,8 +13,8 @@ services:
       # FENGYUE_TOKEN: your-token-here
       FENGYUE_SAFE_DIRS: /app/data /media
       # 可选：Chromium 不进入本镜像；已实测 headless-shell 与 browserless 四类端点
-      # FENGYUE_CDP_URL: http://192.168.0.100:3211
-      # FENGYUE_CDP_URL: ws://192.168.0.100:3210/
+      # FENGYUE_CDP_URL: http://192.0.2.10:9222
+      # FENGYUE_CDP_URL: ws://192.0.2.10:3000/
       BACKUP_SQLITE_CMD: /app/fengyue backup
     volumes:
       - ./data:/app/data

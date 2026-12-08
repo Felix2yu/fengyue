@@ -100,12 +100,12 @@ make web                         # 另一个终端启动前端开发服务器 :5
 
 ```bash
 # chromedp/headless-shell：HTTP 端点或浏览器级 WebSocket 均可
-FENGYUE_CDP_URL=http://192.168.0.100:3211
-FENGYUE_CDP_URL=ws://192.168.0.100:3211/devtools/browser/<id>
+FENGYUE_CDP_URL=http://192.0.2.10:9222
+FENGYUE_CDP_URL=ws://192.0.2.10:9222/devtools/browser/<id>
 
 # browserless/chromium：根 WebSocket 或兼容 /json/new 的 HTTP 端点
-FENGYUE_CDP_URL=ws://192.168.0.100:3210/
-FENGYUE_CDP_URL=http://192.168.0.100:3210
+FENGYUE_CDP_URL=ws://192.0.2.10:3000/
+FENGYUE_CDP_URL=http://192.0.2.10:3000
 ```
 
 浏览器级 WebSocket 会自动创建页面目标并通过 `Target.attachToTarget` 附着；browserless 返回的容器内 `0.0.0.0` 地址会自动改写为所配置的主机地址。容器与 fengyue 需网络互通（同 Docker 网络、宿主 LAN 或可达 IP）；渲染仅在检测到拦截时触发，普通请求仍走直连。登录面板不是浏览器能解决的问题，需要配置站点 Cookie。
@@ -113,8 +113,8 @@ FENGYUE_CDP_URL=http://192.168.0.100:3210
 需要复核真实浏览器链路时，可显式运行被环境变量门控的集成用例（CI 默认跳过）：
 
 ```bash
-FENGYUE_CDP_LIVE=1 FENGYUE_CDP_URL=http://192.168.0.100:3211 \
-FENGYUE_CDP_TEST_HOST=192.168.0.200 \
+FENGYUE_CDP_LIVE=1 FENGYUE_CDP_URL=http://192.0.2.10:9222 \
+FENGYUE_CDP_TEST_HOST=192.0.2.20 \
 go test ./internal/scrape/builtin -run TestCDPRendererLive -v
 ```
 

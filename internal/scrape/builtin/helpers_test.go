@@ -68,12 +68,12 @@ func TestIsBlocked(t *testing.T) {
 }
 
 func TestNormalizeDebuggerURL(t *testing.T) {
-	endpoint := "http://192.168.0.100:3210"
+	endpoint := "http://192.0.2.10:3000"
 	got := normalizeDebuggerURL("ws://0.0.0.0:3000/devtools/page/ABC", endpoint)
-	if want := "ws://192.168.0.100:3210/devtools/page/ABC"; got != want {
+	if want := "ws://192.0.2.10:3000/devtools/page/ABC"; got != want {
 		t.Fatalf("容器内地址应重写为暴露地址，得到 %q", got)
 	}
-	direct := "ws://192.168.0.100:3211/devtools/page/ABC"
+	direct := "ws://192.0.2.10:9222/devtools/page/ABC"
 	if got := normalizeDebuggerURL(direct, endpoint); got != direct {
 		t.Fatalf("合法地址不应被改写，得到 %q", got)
 	}
