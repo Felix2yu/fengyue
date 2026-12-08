@@ -86,7 +86,7 @@ export default function App() {
   if (!ready) {
     return (
       <div className="flex h-full items-center justify-center text-slate-500">
-        正在连接 fengyue…
+        正在连接风月…
       </div>
     );
   }
@@ -112,7 +112,7 @@ export default function App() {
         >
           <div className="mb-4 flex items-center gap-2">
             <Sparkles size={18} className="text-blue-400" />
-            <h1 className="text-base font-semibold text-slate-100">fengyue 登录</h1>
+            <h1 className="text-base font-semibold text-slate-100">风月登录</h1>
           </div>
           <p className="mb-3 text-[11px] leading-5 text-slate-500">
             令牌在容器首次启动时打印到 <code>docker logs fengyue</code>，也可从数据目录的 token
@@ -140,7 +140,7 @@ export default function App() {
       <aside className="flex w-[164px] shrink-0 flex-col border-r border-slate-800/80 bg-[#0d1220]">
         <div className="flex h-12 items-center gap-2 border-b border-slate-800/80 px-3">
           <Sparkles size={16} className="text-blue-400" />
-          <span className="text-sm font-semibold tracking-wide text-slate-100">fengyue</span>
+          <span className="text-sm font-semibold tracking-wide text-slate-100">风月</span>
         </div>
         <nav className="flex-1 py-2">
           {nav.map((item) => {

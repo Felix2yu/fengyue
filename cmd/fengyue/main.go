@@ -83,7 +83,7 @@ func run(cfg config.Config) {
 		IdleTimeout:       2 * time.Minute,
 	}
 	go func() {
-		log.Printf("fengyue %s 已启动，监听 %s，数据目录 %s", version, cfg.Addr, cfg.DataDir)
+		log.Printf("风月 %s 已启动，监听 %s，数据目录 %s", version, cfg.Addr, cfg.DataDir)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("HTTP 服务退出: %v", err)
 		}

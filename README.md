@@ -1,6 +1,6 @@
-# fengyue —— Docker 形态的自托管影片元数据服务
+# 风月 —— Docker 形态的自托管影片元数据服务
 
-fengyue 是 Docker 形态的自托管影片元数据服务，实现番号发现、多源字段择优刮削、SQLite 本地持久化、任务队列、订阅与定时调度、NFO/图片整理、Web 管理界面。后端为 Go，前端为 React + TypeScript + Vite + Tailwind，单二进制内嵌前端。
+风月是 Docker 形态的自托管影片元数据服务，实现番号发现、多源字段择优刮削、SQLite 本地持久化、任务队列、订阅与定时调度、NFO/图片整理、Web 管理界面。后端为 Go，前端为 React + TypeScript + Vite + Tailwind，单二进制内嵌前端。
 
 ## 功能范围与裁剪
 
@@ -108,7 +108,7 @@ FENGYUE_CDP_URL=ws://192.0.2.10:3000/
 FENGYUE_CDP_URL=http://192.0.2.10:3000
 ```
 
-浏览器级 WebSocket 会自动创建页面目标并通过 `Target.attachToTarget` 附着；browserless 返回的容器内 `0.0.0.0` 地址会自动改写为所配置的主机地址。容器与 fengyue 需网络互通（同 Docker 网络、宿主 LAN 或可达 IP）；渲染仅在检测到拦截时触发，普通请求仍走直连。登录面板不是浏览器能解决的问题，需要配置站点 Cookie。
+浏览器级 WebSocket 会自动创建页面目标并通过 `Target.attachToTarget` 附着；browserless 返回的容器内 `0.0.0.0` 地址会自动改写为所配置的主机地址。容器与风月需网络互通（同 Docker 网络、宿主 LAN 或可达 IP）；渲染仅在检测到拦截时触发，普通请求仍走直连。登录面板不是浏览器能解决的问题，需要配置站点 Cookie。
 
 需要复核真实浏览器链路时，可显式运行被环境变量门控的集成用例（CI 默认跳过）：
 

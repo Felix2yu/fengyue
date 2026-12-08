@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fengyue 构建脚本 —— 从前端源码与 Go 源码构建出 bin/fengyue（内嵌前端）
+# 风月构建脚本 —— 从前端源码与 Go 源码构建出 bin/fengyue（内嵌前端）
 #
 # 产物：bin/fengyue
 # 前置：Go 1.26+、Node 26、pnpm 11.22.0

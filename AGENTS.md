@@ -1,8 +1,8 @@
-# AGENTS.md — fengyue 项目指令
+# AGENTS.md — 风月项目指令
 
 ## 定位
 
-fengyue 是 Docker-only Go 影片元数据服务。仅交付 Docker 形态，不实现桌面壳、Android、AI Agent、语义检索、播放反代与插件生态。
+风月是 Docker-only Go 影片元数据服务。仅交付 Docker 形态，不实现桌面壳、Android、AI Agent、语义检索、播放反代与插件生态。
 
 ## 目录结构
 

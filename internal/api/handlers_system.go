@@ -18,7 +18,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleAgentGuide(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte(`fengyue API 接入说明
+	_, _ = w.Write([]byte(`风月 API 接入说明
 =====================
 所有 /api/* 端点需 Authorization: Bearer <token>（浏览器登录后使用 Cookie）。
 token 在容器首次启动时打印到 docker logs，也可从数据目录 token 文件读取。
