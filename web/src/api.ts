@@ -27,6 +27,8 @@ export interface MediaFile {
   path: string;
   library_id: number;
   metadata_id: number | null;
+  number: string;
+  title: string;
   size: number;
   definition: string;
   mosaic: string;
@@ -51,6 +53,9 @@ export interface Library {
   trailer_pattern: string;
   min_file_size: number;
   subtitle_extensions: string[];
+  file_count?: number;
+  metadata_count?: number;
+  warnings?: string[];
 }
 
 export interface TaskItem {
@@ -194,6 +199,25 @@ export function sizeText(size: number): string {
 
 export function imageUrl(url: string): string {
   return url ? `/api/proxy?url=${encodeURIComponent(url)}` : '';
+}
+
+// 评分以 scores.primary 为准（人工修改写的就是它），旧数据可能只有站点键。
+export function scoreValue(scores: Record<string, unknown> | undefined): string {
+  if (!scores) return '';
+  const primary = scores.primary;
+  if (primary !== undefined && primary !== null && primary !== '') return String(primary);
+  const first = Object.values(scores)[0];
+  return first === undefined || first === null ? '' : String(first);
+}
+
+export const automationLabels: Record<string, string> = {
+  none: '不监控',
+  register: '仅登记',
+  scrape: '登记后刮削',
+};
+
+export function automationLabel(value: string): string {
+  return automationLabels[value] ?? value;
 }
 
 export function shortTime(value?: string): string {

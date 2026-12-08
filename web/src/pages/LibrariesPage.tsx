@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUp,
   FolderOpen,
   Library as LibraryIcon,
@@ -9,7 +10,8 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { api, type Library, type Settings } from '../api';
+import { api, automationLabel, type Library, type Settings } from '../api';
+import { PathTemplates } from '../components/PathTemplates';
 import {
   Badge,
   Button,
@@ -20,6 +22,8 @@ import {
   PageToolbar,
   SectionTitle,
 } from '../components/ui';
+import { useConfirm } from '../confirm';
+import { templateSlots } from '../templates';
 
 type Draft = {
   name: string;
@@ -33,10 +37,10 @@ type Draft = {
   skip_patterns: string;
   trailer_pattern: string;
   min_file_size: number;
-  templates: string;
+  templates: Record<string, string>;
 };
 
-function toDraft(lib: Library | null, settings: Settings | null): Draft {
+function toDraft(lib: Library | null): Draft {
   return {
     name: lib?.name ?? '',
     root_path: lib?.root_path ?? '',
@@ -49,7 +53,7 @@ function toDraft(lib: Library | null, settings: Settings | null): Draft {
     skip_patterns: (lib?.skip_patterns ?? []).join('\n'),
     trailer_pattern: lib?.trailer_pattern ?? '',
     min_file_size: lib?.min_file_size ?? 0,
-    templates: JSON.stringify(lib?.templates ?? settings?.default_templates ?? {}, null, 2),
+    templates: { ...(lib?.templates ?? {}) },
   };
 }
 
@@ -64,13 +68,14 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
   const [libs, setLibs] = useState<Library[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [editing, setEditing] = useState<Library | 'new' | null>(null);
-  const [draft, setDraft] = useState<Draft>(toDraft(null, null));
+  const [draft, setDraft] = useState<Draft>(toDraft(null));
   const [browsing, setBrowsing] = useState(false);
   const [browsePath, setBrowsePath] = useState('');
   const [browseTarget, setBrowseTarget] = useState<'root_path' | 'target_root'>('root_path');
   const [roots, setRoots] = useState<string[]>([]);
   const [entries, setEntries] = useState<{ name: string; path: string; is_dir: boolean }[]>([]);
   const [refresh, setRefresh] = useState(0);
+  const confirm = useConfirm();
 
   useEffect(() => {
     api<{ items: Library[] }>('/api/libraries')
@@ -81,9 +86,11 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
       .catch((err: Error) => notify(err.message));
   }, [refresh, notify]);
 
+  const defaults = settings?.default_templates ?? {};
+
   const openEditor = (lib: Library | 'new') => {
     setEditing(lib);
-    setDraft(toDraft(lib === 'new' ? null : lib, settings));
+    setDraft(toDraft(lib === 'new' ? null : lib));
   };
 
   const save = async () => {
@@ -91,13 +98,11 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
       notify('选择“移动”时必须指定整理目标位置');
       return;
     }
-    let templates: Record<string, string>;
-    try {
-      templates = JSON.parse(draft.templates) as Record<string, string>;
-    } catch {
-      notify('路径模板不是合法 JSON');
-      return;
-    }
+    const templates = Object.fromEntries(
+      templateSlots
+        .map((slot) => [slot.key, (draft.templates[slot.key] ?? '').trim()])
+        .filter(([, value]) => value !== ''),
+    );
     const payload = {
       name: draft.name,
       root_path: draft.root_path,
@@ -116,17 +121,21 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
       templates,
     };
     try {
-      if (editing === 'new') {
-        await api('/api/libraries', { method: 'POST', body: JSON.stringify(payload) });
-      } else if (editing) {
-        await api(`/api/libraries/${editing.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify(payload),
-        });
-      }
+      const res =
+        editing === 'new'
+          ? await api<{ warnings?: string[] }>('/api/libraries', {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            })
+          : editing
+            ? await api<{ warnings?: string[] }>(`/api/libraries/${editing.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify(payload),
+              })
+            : null;
       setEditing(null);
       setRefresh((v) => v + 1);
-      notify('媒体库已保存');
+      notify(res?.warnings?.length ? `媒体库已保存；${res.warnings.join('；')}` : '媒体库已保存');
     } catch (err) {
       notify((err as Error).message);
     }
@@ -213,17 +222,37 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                     </IconButton>
                     <IconButton
                       title="删除"
-                      onClick={async () => {
-                        if (!window.confirm(`删除媒体库「${lib.name}」的索引？磁盘文件不受影响。`))
-                          return;
-                        try {
-                          await api(`/api/libraries/${lib.id}`, { method: 'DELETE' });
-                          setRefresh((v) => v + 1);
-                          notify('媒体库已删除');
-                        } catch (err) {
-                          notify((err as Error).message);
-                        }
-                      }}
+                      onClick={() =>
+                        confirm.ask({
+                          title: `删除媒体库「${lib.name}」？`,
+                          description: (
+                            <>
+                              将移除该库的 <b>{lib.file_count ?? 0}</b> 条文件索引 （
+                              <b>{lib.metadata_count ?? 0}</b> 个关联条目仍保留在片库），
+                              磁盘文件与已落盘的 NFO、图片都不受影响。再次扫描该目录可重新登记。
+                            </>
+                          ),
+                          confirmLabel: '删除媒体库',
+                          action: async () => {
+                            try {
+                              const res = await api<{
+                                deleted_media_files: number;
+                                orphan_metadata: number;
+                              }>(`/api/libraries/${lib.id}`, { method: 'DELETE' });
+                              setRefresh((v) => v + 1);
+                              notify(
+                                `已删除媒体库，移除 ${res.deleted_media_files} 条文件索引${
+                                  res.orphan_metadata > 0
+                                    ? `；现有 ${res.orphan_metadata} 个条目没有挂载文件`
+                                    : ''
+                                }`,
+                              );
+                            } catch (err) {
+                              notify((err as Error).message);
+                            }
+                          },
+                        })
+                      }
                     >
                       <Trash2 size={13} />
                     </IconButton>
@@ -232,7 +261,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
 
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   <Badge tone="blue" dot>
-                    {lib.automation}
+                    {automationLabel(lib.automation)}
                   </Badge>
                   <Badge>{moveModeLabels[lib.move_mode] ?? lib.move_mode}</Badge>
                   {lib.auto_organize && <Badge tone="green">自动整理</Badge>}
@@ -240,18 +269,31 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                   {lib.copy_resources && <Badge tone="violet">复制图片</Badge>}
                 </div>
 
+                {lib.warnings?.length ? (
+                  <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] leading-4 text-amber-ink">
+                    <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                    <span className="min-w-0">
+                      {lib.warnings.map((warning) => (
+                        <span key={warning} className="block truncate" title={warning}>
+                          {warning}
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                ) : null}
+
                 <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-line/60 bg-canvas/30 px-3 py-2.5 text-center">
                   <div>
                     <div className="text-[15px] font-semibold text-ink tabular-nums">
-                      {Object.keys(lib.templates ?? {}).length}
+                      {lib.file_count ?? 0}
                     </div>
-                    <div className="text-[10px] text-ink-mute">路径模板</div>
+                    <div className="text-[10px] text-ink-mute">已登记文件</div>
                   </div>
                   <div>
                     <div className="text-[15px] font-semibold text-ink tabular-nums">
-                      {lib.skip_patterns.length}
+                      {lib.metadata_count ?? 0}
                     </div>
-                    <div className="text-[10px] text-ink-mute">跳过规则</div>
+                    <div className="text-[10px] text-ink-mute">关联条目</div>
                   </div>
                   <div>
                     <div className="text-[15px] font-semibold text-ink tabular-nums">
@@ -441,17 +483,16 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
           </div>
 
           <div>
-            <SectionTitle right={<Badge tone="blue">JSON</Badge>}>路径模板</SectionTitle>
-            <textarea
-              rows={5}
+            <SectionTitle right={<Badge tone="slate">留空继承全局默认</Badge>}>
+              路径模板
+            </SectionTitle>
+            <PathTemplates
               value={draft.templates}
-              onChange={(e) => setDraft({ ...draft, templates: e.target.value })}
-              className="w-full resize-none font-mono text-[11px] leading-5"
+              defaults={defaults}
+              onChange={(templates) => setDraft({ ...draft, templates })}
+              allowEmpty
+              emptyHint="留空则使用设置页的全局默认模板"
             />
-            <p className="mt-2 text-[11px] leading-5 text-ink-mute">
-              占位符：{'{number}'} {'{title}'} {'{actor}'} {'{studio}'} {'{year}'} {'{cd?}'}{' '}
-              {'{sub?}'} {'{definition}'} {'{mosaic?}'}。整理目标必须位于安全目录内。
-            </p>
           </div>
         </Modal>
       )}
@@ -524,6 +565,8 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
           </div>
         </Modal>
       )}
+
+      {confirm.element}
     </div>
   );
 }

@@ -171,7 +171,7 @@ function useOverlay(onClose: () => void) {
   }, [onClose]);
 }
 
-function Overlay({
+export function Overlay({
   children,
   onClose,
   side,
@@ -301,5 +301,44 @@ export function Spinner({ className = '' }: { className?: string }) {
 export function PageToolbar({ children }: { children: ReactNode }) {
   return (
     <div className="panel flex shrink-0 flex-wrap items-center gap-2 px-3 py-2.5">{children}</div>
+  );
+}
+
+// Toggle 是一个紧凑的开关，用于布尔型热配置。
+export function Toggle({
+  checked,
+  onChange,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+  hint?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(!checked)}
+      className={`flex items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
+        checked ? 'border-indigo-400/40 bg-indigo-500/[0.07]' : 'border-line bg-tint'
+      }`}
+    >
+      <span
+        className={`mt-0.5 flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+          checked ? 'bg-indigo-500' : 'bg-line-strong'
+        }`}
+      >
+        <span
+          className={`h-3 w-3 rounded-full bg-white transition-transform ${
+            checked ? 'translate-x-3' : ''
+          }`}
+        />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-[12px] font-medium text-ink">{label}</span>
+        {hint && <span className="block text-[10.5px] leading-4 text-ink-mute">{hint}</span>}
+      </span>
+    </button>
   );
 }
