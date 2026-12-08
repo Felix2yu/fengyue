@@ -51,7 +51,6 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
   const detailId = detail?.id ?? null;
   useEffect(() => {
     if (!detailId) {
-      setLogs([]);
       return;
     }
     api<{ items: TaskLog[] }>(`/api/tasks/${detailId}/logs?limit=300`)
@@ -219,7 +218,13 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
       </div>
 
       {detail && (
-        <Drawer title={`任务 #${detail.id} · ${detail.type}`} onClose={() => setDetail(null)}>
+        <Drawer
+          title={`任务 #${detail.id} · ${detail.type}`}
+          onClose={() => {
+            setDetail(null);
+            setLogs([]);
+          }}
+        >
           <div className="mb-3 grid grid-cols-2 gap-2 text-xs">
             <Field label="状态">
               <div>

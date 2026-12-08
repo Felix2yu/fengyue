@@ -117,7 +117,6 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
 
   useEffect(() => {
     if (selected === null) {
-      setDetail(null);
       return;
     }
     api<Detail>(`/api/metadata/${selected}`)
@@ -375,7 +374,10 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
       {detail && (
         <Drawer
           title={`${detail.item.number} · ${detail.item.title || '未刮削'}`}
-          onClose={() => setSelected(null)}
+          onClose={() => {
+            setSelected(null);
+            setDetail(null);
+          }}
           footer={
             <>
               <Button
