@@ -2,10 +2,12 @@ package api
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/Felix2yu/fengyue/internal/model"
+	"github.com/Felix2yu/fengyue/internal/parsing"
 	"github.com/Felix2yu/fengyue/internal/store"
 )
 
@@ -15,7 +17,13 @@ func (s *Server) handleListLibraries(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	// 列表也带上目录警告：库建好后根目录被删/被移走是最常见的「扫描不到文件」成因，
+	// 只在建档时提示会让用户下次进页面看不到任何线索。
+	out := make([]libraryResponse, 0, len(items))
+	for _, lib := range items {
+		out = append(out, libraryResponse{Library: lib, Warnings: s.libraryWarnings(lib.RootPath)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": len(out)})
 }
 
 func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +50,9 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name 与 root_path 必填")
 		return
 	}
+	// 根目录允许暂时不存在（容器挂载可能晚于建档），但要把风险当次告知，
+	// 而不是等第一次扫描才在任务日志里看到「根目录不可读」。
+	warnings := s.libraryWarnings(req.RootPath)
 	if req.TargetRoot != "" {
 		abs, err := filepath.Abs(req.TargetRoot)
 		if err != nil {
@@ -97,11 +108,42 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.store.CreateLibrary(&lib)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, friendlyLibraryError(err))
 		return
 	}
 	lib.ID = id
-	writeJSON(w, http.StatusCreated, lib)
+	writeJSON(w, http.StatusCreated, libraryResponse{Library: lib, Warnings: warnings})
+}
+
+// libraryResponse 在媒体库本体之外附带建档时的提示，前端可直接提示用户。
+type libraryResponse struct {
+	model.Library
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// libraryWarnings 检查扫描根目录的可用性与可写性，只作提示，不阻断建档。
+func (s *Server) libraryWarnings(rootPath string) []string {
+	warnings := []string{}
+	abs, err := filepath.Abs(rootPath)
+	if err != nil {
+		return append(warnings, "扫描根目录无法解析为绝对路径")
+	}
+	stat, err := os.Stat(abs)
+	if err != nil || !stat.IsDir() {
+		return append(warnings, "扫描根目录当前不存在或不是目录: "+abs)
+	}
+	if !s.pathAllowed(abs) {
+		warnings = append(warnings, "扫描根目录不在 FENGYUE_SAFE_DIRS 内，整理时可能被拒绝")
+	}
+	return warnings
+}
+
+// friendlyLibraryError 把 SQLite 的原始约束错误翻成可读提示。
+func friendlyLibraryError(err error) string {
+	if strings.Contains(err.Error(), "UNIQUE") {
+		return "该扫描根目录已登记为其他媒体库，一个目录只能建一个库"
+	}
+	return err.Error()
 }
 
 func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
@@ -137,10 +179,10 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.UpdateLibrary(lib); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, friendlyLibraryError(err))
 		return
 	}
-	writeJSON(w, http.StatusOK, lib)
+	writeJSON(w, http.StatusOK, libraryResponse{Library: *lib, Warnings: s.libraryWarnings(lib.RootPath)})
 }
 
 func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
@@ -149,11 +191,24 @@ func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 删库会级联删掉该库的全部文件索引，磁盘文件与条目本身保留；
+	// 删之前把数量报给前端，确认文案才说得准。
+	files, err := s.store.CountLibraryMediaFiles(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if err := s.store.DeleteLibrary(id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	orphans, err := s.store.CountOrphanMetadata()
+	if err != nil {
+		orphans = 0
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted_media_files": files, "orphan_metadata": orphans,
+	})
 }
 
 func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
@@ -220,6 +275,14 @@ func (s *Server) handleScrape(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "number 或 media_file_id 必填")
 		return
 	}
+	if req.Number != "" {
+		number := parsing.NormalizeNumber(req.Number)
+		if number == "" {
+			writeError(w, http.StatusBadRequest, "番号无法识别，请检查格式（例如 ABC-123）")
+			return
+		}
+		req.Number = number
+	}
 	payload := map[string]any{
 		"number": req.Number, "content_type": req.ContentType, "media_file_id": req.MediaFileID,
 	}
@@ -232,6 +295,25 @@ func (s *Server) handleScrape(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})
+}
+
+// handleDetachMedia 解除文件与条目的绑定，用于纠正识别错番号的文件。
+func (s *Server) handleDetachMedia(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	f, err := s.store.GetMediaFile(id)
+	if err != nil || f == nil {
+		writeError(w, http.StatusNotFound, "媒体文件不存在")
+		return
+	}
+	if err := s.store.DetachMediaMetadata(id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"detached": id, "number": f.Number})
 }
 
 func (s *Server) handleOrganize(w http.ResponseWriter, r *http.Request) {

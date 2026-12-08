@@ -9,6 +9,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/auth/login", s.handleLogin)
 	m.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	m.HandleFunc("GET /api/system", s.handleSystem)
+	m.HandleFunc("GET /api/stats", s.handleStats)
 
 	m.HandleFunc("GET /api/config", s.handleGetConfig)
 	m.HandleFunc("PATCH /api/config", s.handlePatchConfig)
@@ -21,9 +22,11 @@ func (s *Server) routes() {
 
 	m.HandleFunc("GET /api/media", s.handleListMedia)
 	m.HandleFunc("POST /api/media/batch/delete", s.handleDeleteMedia)
+	m.HandleFunc("POST /api/media/{id}/detach", s.handleDetachMedia)
 
 	m.HandleFunc("GET /api/metadata", s.handleListMetadata)
 	m.HandleFunc("POST /api/metadata", s.handleCreateMetadata)
+	m.HandleFunc("POST /api/metadata/import", s.handleImportMetadata)
 	m.HandleFunc("POST /api/metadata/batch/scrape", s.handleBatchScrape)
 	m.HandleFunc("POST /api/metadata/batch", s.handleMetadataBatch)
 	m.HandleFunc("POST /api/metadata/merge", s.handleMergeMetadata)

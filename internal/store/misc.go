@@ -153,7 +153,7 @@ func (s *Store) TouchFeed(id int64) error {
 	return err
 }
 
-// InsertFeedItem 去重插入发现条目，返回是否新条目。
+// InsertFeedItem 去重插入发现条目，返回是否新条目；新条目带回自增 ID。
 func (s *Store) InsertFeedItem(item *model.FeedItem) (bool, error) {
 	item.CreatedAt = now()
 	res, err := s.DB.Exec(`INSERT OR IGNORE INTO feed_items(feed_id,item_key,number,title,url,published,scraped,created_at)
@@ -162,7 +162,13 @@ func (s *Store) InsertFeedItem(item *model.FeedItem) (bool, error) {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil || n == 0 {
+		return false, err
+	}
+	if id, idErr := res.LastInsertId(); idErr == nil {
+		item.ID = id
+	}
+	return true, nil
 }
 
 func (s *Store) MarkFeedItemScraped(id int64) error {

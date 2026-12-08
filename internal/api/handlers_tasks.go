@@ -17,8 +17,10 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// 列表下发 payload（参数是定位任务的唯一线索，字段都很小）；result 只在详情里给，
+	// 它可能带几十条来源错误，不适合放进每 3 秒轮询的列表。
 	for i := range items {
-		items[i].Payload, items[i].Result = nil, nil
+		items[i].Result = nil
 	}
 	writeJSON(w, http.StatusOK, model.Page[model.Task]{Items: items, Total: total, Offset: offset, Limit: limit})
 }
@@ -85,7 +87,11 @@ func (s *Server) handleTaskBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"affected": affected, "task_ids": newIDs})
+	// skipped 让前端能说清「为什么只处理了一部分」：只有排队中的任务可取消，
+	// 只有已结束的任务可删除。
+	writeJSON(w, http.StatusOK, map[string]any{
+		"affected": affected, "skipped": len(req.TaskIDs) - affected, "task_ids": newIDs,
+	})
 }
 
 func (s *Server) handleWorkerControl(w http.ResponseWriter, r *http.Request) {

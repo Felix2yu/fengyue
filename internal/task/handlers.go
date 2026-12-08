@@ -18,7 +18,8 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 	if err != nil {
 		return nil, err
 	}
-	result := model.JSONMap{"files": 0, "new": 0, "queued": 0, "skipped": 0}
+	result := model.JSONMap{"files": 0, "new": 0, "queued": 0, "skipped": 0, "missing": 0, "errors": []string{}}
+	failures := []string{}
 	var libs []model.Library
 	if id := intField(t.Payload, "library_id"); id > 0 {
 		lib, err := e.store.GetLibrary(id)
@@ -36,17 +37,23 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 	for _, ext := range cfg.MediaExtensions {
 		exts[strings.ToLower(ext)] = true
 	}
+	scanned := 0
 	for _, lib := range libs {
 		root, err := filepath.Abs(lib.RootPath)
 		if err != nil {
-			return result, err
+			failures = append(failures, fmt.Sprintf("%s: 根目录无法解析 (%v)", lib.Name, err))
+			log(fmt.Sprintf("跳过媒体库 %s: %v", lib.Name, err))
+			continue
 		}
 		if stat, err := os.Stat(root); err != nil || !stat.IsDir() {
-			return result, fmt.Errorf("媒体库根目录不可读: %s", root)
+			failures = append(failures, fmt.Sprintf("%s: 根目录不可读 (%s)", lib.Name, root))
+			log(fmt.Sprintf("跳过媒体库 %s: 根目录不可读 %s", lib.Name, root))
+			continue
 		}
 		skips := compilePatterns(lib.SkipPatterns)
 		trailer := compilePattern(lib.TrailerPattern)
 		log(fmt.Sprintf("扫描媒体库: %s", root))
+		present := map[string]bool{}
 		err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return nil
@@ -60,6 +67,8 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 			if !exts[strings.ToLower(filepath.Ext(entry.Name()))] {
 				return nil
 			}
+			// 先登记「磁盘上确实存在」，再做筛选判断：被规则跳过的文件仍应保住索引。
+			present[path] = true
 			if matchesAny(skips, entry.Name()) || (trailer != nil && trailer.MatchString(entry.Name())) {
 				result["skipped"] = result["skipped"].(int) + 1
 				return nil
@@ -116,8 +125,43 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 			return nil
 		})
 		if err != nil {
-			return result, err
+			failures = append(failures, fmt.Sprintf("%s: 遍历中断 (%v)", lib.Name, err))
+			log(fmt.Sprintf("媒体库 %s 遍历中断，跳过回收: %v", lib.Name, err))
+			continue
 		}
+		// 目录遍历完整结束后才回收：半途失败时删除索引会误伤仍然存在的文件。
+		rows, err := e.store.ListMediaPathRows(lib.ID)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: 读取索引失败 (%v)", lib.Name, err))
+			log(fmt.Sprintf("媒体库 %s 读取索引失败: %v", lib.Name, err))
+			continue
+		}
+		stale := []int64{}
+		for _, row := range rows {
+			if present[row.Path] {
+				continue
+			}
+			// 当前配置不认的后缀不动：临时调整 media_extensions 不该顺手清掉索引。
+			if !exts[strings.ToLower(filepath.Ext(row.Path))] {
+				continue
+			}
+			stale = append(stale, row.ID)
+		}
+		if len(stale) > 0 {
+			removed, err := e.store.DeleteMediaFiles(stale)
+			if err != nil {
+				failures = append(failures, fmt.Sprintf("%s: 回收索引失败 (%v)", lib.Name, err))
+				log(fmt.Sprintf("媒体库 %s 回收索引失败: %v", lib.Name, err))
+				continue
+			}
+			result["missing"] = result["missing"].(int) + removed
+			log(fmt.Sprintf("回收已消失文件的索引: %d 条", removed))
+		}
+		scanned++
+	}
+	result["errors"] = failures
+	if scanned == 0 && len(failures) > 0 {
+		return result, fmt.Errorf("%s", strings.Join(failures, "; "))
 	}
 	return result, nil
 }
@@ -167,8 +211,13 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 		m.Raw[site] = data
 	}
 	m.ApplyFields(fields, sources, false)
+	// 评分按站点分别落库；人工改过（字段已锁）时保留 primary，不让重新刮削抹掉。
 	if len(scores) > 0 {
+		preserved, keep := m.Scores["primary"], m.IsLocked(model.FieldScore)
 		m.Scores = scores
+		if keep && !model.Empty(preserved) {
+			m.Scores["primary"] = preserved
+		}
 	}
 	if _, err := e.store.UpsertMetadata(m); err != nil {
 		return nil, err
@@ -181,6 +230,12 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 	if cfg.Scraping.DownloadPoster && m.PosterURL != "" {
 		if _, err := e.resources.Acquire(ctx, m.PosterURL); err != nil {
 			log(fmt.Sprintf("海报本地化失败: %v", err))
+		}
+	}
+	// 片库网格用的是 thumb_url；它不落本地就等于断图，这里与海报同等对待。
+	if cfg.Scraping.DownloadPoster && m.ThumbURL != "" && m.ThumbURL != m.PosterURL {
+		if _, err := e.resources.AcquireImage(ctx, m.ThumbURL); err != nil {
+			log(fmt.Sprintf("缩略图本地化失败: %v", err))
 		}
 	}
 	if cfg.Scraping.DownloadFanart {
@@ -207,10 +262,15 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 			errs = append(errs, r.SiteID+": "+r.Err.Error())
 		}
 	}
-	return model.JSONMap{
+	summary := model.JSONMap{
 		"number": number, "sites": len(results), "fields": len(fields),
 		"metadata_id": m.ID, "errors": errs,
-	}, nil
+	}
+	// 一个来源都没成功就不该记 success，否则失败会被界面伪装成成功。
+	if len(results) > 0 && len(errs) == len(results) {
+		return summary, fmt.Errorf("全部 %d 个来源抓取失败: %s", len(errs), strings.Join(errs, "; "))
+	}
+	return summary, nil
 }
 
 func (e *Engine) handleOrganize(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {

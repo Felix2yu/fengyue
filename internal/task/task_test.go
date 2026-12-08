@@ -237,3 +237,72 @@ func TestFeedFeedFetch(t *testing.T) {
 		t.Fatalf("items = %d", len(items))
 	}
 }
+
+func TestScanPrunesMissingFilesAndToleratesBadRoot(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	mediaDir := filepath.Join(dir, "media")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(mediaDir, "XYZ-777.mp4")
+	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	e := New(config.Config{DataDir: dataDir}, st)
+	log := func(string) {}
+
+	lib := &model.Library{
+		Name: "prune", RootPath: mediaDir, MoveMode: "copy", Automation: "register",
+		WriteNFO: false, CopyResources: false, Templates: model.StringMap{},
+	}
+	libID, err := st.CreateLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func() model.JSONMap {
+		t.Helper()
+		result, err := e.handleScan(context.Background(),
+			&model.Task{Type: "scan_library", Payload: model.JSONMap{"library_id": float64(libID)}}, log)
+		if err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		return result
+	}
+	if result := scan(); result["files"] != 1 {
+		t.Fatalf("首次扫描 files = %v", result["files"])
+	}
+	if err := os.Remove(video); err != nil {
+		t.Fatal(err)
+	}
+	// 文件消失后再次扫描必须回收索引，否则索引里会长期留着幽灵文件。
+	if result := scan(); result["missing"] != 1 {
+		t.Fatalf("回收数 = %v, result = %v", result["missing"], result)
+	}
+	files, _, err := st.ListMediaFiles(store.MediaFilter{LibraryID: libID})
+	if err != nil || len(files) != 0 {
+		t.Fatalf("幽灵索引仍在: %d, %v", len(files), err)
+	}
+
+	// 一个库根目录不可读不应中断整批扫描。
+	broken := &model.Library{
+		Name: "broken", RootPath: filepath.Join(dir, "not-exist"), MoveMode: "copy",
+		Automation: "register", WriteNFO: false, CopyResources: false, Templates: model.StringMap{},
+	}
+	if _, err := st.CreateLibrary(broken); err != nil {
+		t.Fatal(err)
+	}
+	result, err := e.handleScan(context.Background(), &model.Task{Type: "scan_library", Payload: model.JSONMap{}}, log)
+	if err != nil {
+		t.Fatalf("部分库不可读时不应整体失败: %v", err)
+	}
+	errs, _ := result["errors"].([]string)
+	if len(errs) != 1 {
+		t.Fatalf("应记录 1 条库级错误, got %v", result["errors"])
+	}
+}

@@ -117,6 +117,12 @@ func (s *Service) Fetch(ctx context.Context, feedID int64, enqueue func(number, 
 				continue
 			}
 			result["queued"] = result["queued"].(int) + 1
+			// 只有真正入队成功才置 scraped，界面上的「已入队」才可信。
+			if record.ID > 0 {
+				if err := s.store.MarkFeedItemScraped(record.ID); err != nil {
+					log(fmt.Sprintf("标记已入队失败 %s: %v", number, err))
+				}
+			}
 		}
 	}
 	if err := s.store.TouchFeed(feedID); err != nil {

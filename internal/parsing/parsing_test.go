@@ -21,6 +21,27 @@ func TestParseNumber(t *testing.T) {
 	}
 }
 
+func TestNormalizeNumber(t *testing.T) {
+	cases := map[string]string{
+		"  abp-123  ":      "ABP-123",
+		"ABC123":           "ABC-123",
+		"FC2-PPV-123456":   "FC2-PPV-123456",
+		"123456":           "123456",
+		"":                 "",
+		"   ":              "",
+		"not-a-number":     "",
+		"hello-world-foo":  "",
+		"abc":              "",
+		"a":                "",
+		"no-number-here!!": "",
+	}
+	for input, want := range cases {
+		if got := NormalizeNumber(input); got != want {
+			t.Errorf("NormalizeNumber(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestDetectContentTypeAndMosaic(t *testing.T) {
 	if got := DetectContentType("ABC-123", "/视频/国产/ABC-123.mp4"); got != "chinese" {
 		t.Errorf("content type = %s", got)

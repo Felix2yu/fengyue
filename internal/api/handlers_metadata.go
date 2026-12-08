@@ -44,12 +44,12 @@ func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	req.Number = strings.TrimSpace(req.Number)
-	if req.Number == "" {
-		writeError(w, http.StatusBadRequest, "number 必填")
+	number := parsing.NormalizeNumber(req.Number)
+	if number == "" {
+		writeError(w, http.StatusBadRequest, "番号无法识别，请检查格式（例如 ABC-123）")
 		return
 	}
-	existing, err := s.store.GetMetadataByNumber(req.Number)
+	existing, err := s.store.GetMetadataByNumber(number)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -59,9 +59,9 @@ func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ContentType == "" {
-		req.ContentType = parsing.DetectContentType(req.Number, "")
+		req.ContentType = parsing.DetectContentType(number, "")
 	}
-	m := &model.Metadata{Number: req.Number, ContentType: req.ContentType}
+	m := &model.Metadata{Number: number, ContentType: req.ContentType}
 	id, err := s.store.UpsertMetadata(m)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -69,6 +69,97 @@ func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	m.ID = id
 	writeJSON(w, http.StatusCreated, m)
+}
+
+// handleImportMetadata 批量建档：多行文本或数组输入，逐行回执。
+// 没有它，一次补 30 个番号就得点 30 次单条刮削，且用户看不到入库结果。
+func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Text        string   `json:"text"`
+		Numbers     []string `json:"numbers"`
+		Scrape      *bool    `json:"scrape"`
+		ContentType string   `json:"content_type"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	lines := append([]string{}, req.Numbers...)
+	if strings.TrimSpace(req.Text) != "" {
+		for _, line := range strings.Split(req.Text, "\n") {
+			lines = append(lines, line)
+		}
+	}
+	scrape := true
+	if req.Scrape != nil {
+		scrape = *req.Scrape
+	}
+	created := []map[string]any{}
+	existed := []map[string]any{}
+	invalid := []map[string]any{}
+	queued := 0
+	seen := map[string]bool{}
+	// 上限保护：单次导入不超过 500 行，超出部分明确回报而不是静默丢弃。
+	const maxLines = 500
+	processed := 0
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if processed >= maxLines {
+			invalid = append(invalid, map[string]any{"line": line, "reason": "超过单次 500 行上限"})
+			continue
+		}
+		number := parsing.NormalizeNumber(line)
+		if number == "" {
+			invalid = append(invalid, map[string]any{"line": line, "reason": "无法识别番号"})
+			continue
+		}
+		if seen[number] {
+			continue
+		}
+		seen[number] = true
+		processed++
+		m, err := s.store.GetMetadataByNumber(number)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if m != nil {
+			existed = append(existed, map[string]any{"number": number, "id": m.ID})
+			if scrape && len(m.Raw) == 0 {
+				if _, err := s.enqueue("scrape", map[string]any{
+					"number": number, "content_type": m.ContentType,
+				}, 5); err == nil {
+					queued++
+				}
+			}
+			continue
+		}
+		contentType := req.ContentType
+		if contentType == "" || contentType == "unknown" {
+			contentType = parsing.DetectContentType(number, "")
+		}
+		item := &model.Metadata{Number: number, ContentType: contentType}
+		id, err := s.store.UpsertMetadata(item)
+		if err != nil {
+			invalid = append(invalid, map[string]any{"line": line, "reason": err.Error()})
+			continue
+		}
+		created = append(created, map[string]any{"number": number, "id": id})
+		if scrape {
+			if _, err := s.enqueue("scrape", map[string]any{
+				"number": number, "content_type": contentType,
+			}, 5); err == nil {
+				queued++
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"created": created, "existed": existed, "invalid": invalid, "queued": queued,
+		"total": processed,
+	})
 }
 
 func (s *Server) handleGetMetadata(w http.ResponseWriter, r *http.Request) {
@@ -231,9 +322,12 @@ func (s *Server) handleMetadataBatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"changed": changed, "missing": missing, "skipped": skipped, "deleted": changed,
-	})
+	// 不再恒返回 deleted：收藏操作也返回 deleted 会让调用方误以为删了数据。
+	resp := map[string]any{"changed": changed, "missing": missing, "skipped": skipped, "action": req.Action}
+	if req.Action == "delete" {
+		resp["deleted"] = changed
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleMergeMetadata(w http.ResponseWriter, r *http.Request) {

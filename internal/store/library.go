@@ -43,18 +43,27 @@ func (s *Store) GetLibrary(id int64) (*model.Library, error) {
 }
 
 func (s *Store) ListLibraries() ([]model.Library, error) {
-	rows, err := s.DB.Query(`SELECT ` + libraryCols + ` FROM libraries ORDER BY id`)
+	rows, err := s.DB.Query(`SELECT ` + libraryCols + `,
+		(SELECT count(*) FROM media_files mf WHERE mf.library_id=libraries.id),
+		(SELECT count(DISTINCT mf.metadata_id) FROM media_files mf
+			WHERE mf.library_id=libraries.id AND mf.metadata_id IS NOT NULL)
+		FROM libraries ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []model.Library{}
 	for rows.Next() {
-		l, err := scanLibrary(rows)
+		var l model.Library
+		var auto, nfo, copy int
+		err := rows.Scan(&l.ID, &l.Name, &l.RootPath, &l.TargetRoot, &l.Templates, &l.MoveMode,
+			&l.Automation, &auto, &nfo, &copy, &l.SkipPatterns, &l.TrailerPattern, &l.MinFileSize,
+			&l.SubtitleExts, &l.CreatedAt, &l.UpdatedAt, &l.FileCount, &l.MetadataCount)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, *l)
+		l.AutoOrganize, l.WriteNFO, l.CopyResources = auto != 0, nfo != 0, copy != 0
+		out = append(out, l)
 	}
 	return out, rows.Err()
 }
@@ -76,6 +85,7 @@ func (s *Store) DeleteLibrary(id int64) error {
 
 const mediaSelect = `SELECT mf.id,mf.path,mf.library_id,mf.metadata_id,mf.size,mf.definition,mf.mosaic,
 	mf.has_subtitle,mf.has_subtitle_in_name,mf.created_at,mf.updated_at,
+	COALESCE(m.number,''),COALESCE(m.title,''),
 	CASE WHEN COALESCE(m.content_type,'')='uncensored' OR mf.mosaic<>''
 	          AND mf.mosaic<>'censored' THEN 1 ELSE 0 END AS uncensored,
 	CASE WHEN COALESCE(m.content_type,'')='censored' AND mf.mosaic='' THEN 1 ELSE 0 END AS censored
@@ -85,7 +95,7 @@ func scanMedia(row scanner) (*model.MediaFile, error) {
 	var f model.MediaFile
 	var sub, subName, uncensored, censored int
 	err := row.Scan(&f.ID, &f.Path, &f.LibraryID, &f.MetadataID, &f.Size, &f.Definition, &f.Mosaic,
-		&sub, &subName, &f.CreatedAt, &f.UpdatedAt, &uncensored, &censored)
+		&sub, &subName, &f.CreatedAt, &f.UpdatedAt, &f.Number, &f.Title, &uncensored, &censored)
 	if err != nil {
 		return nil, err
 	}
@@ -257,6 +267,51 @@ func (s *Store) MetadataIDsForLibrary(libraryID int64) ([]int64, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// MediaPathRow 是扫描回收与一致性检查所需的最小字段。
+type MediaPathRow struct {
+	ID   int64
+	Path string
+}
+
+// ListMediaPathRows 返回某库已登记的文件路径，供扫描比对磁盘现状。
+func (s *Store) ListMediaPathRows(libraryID int64) ([]MediaPathRow, error) {
+	rows, err := s.DB.Query(`SELECT id,path FROM media_files WHERE library_id=?`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MediaPathRow{}
+	for rows.Next() {
+		var r MediaPathRow
+		if err := rows.Scan(&r.ID, &r.Path); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// DetachMediaMetadata 解除文件与条目的绑定，条目本身保留。
+func (s *Store) DetachMediaMetadata(id int64) error {
+	_, err := s.DB.Exec(`UPDATE media_files SET metadata_id=NULL,updated_at=? WHERE id=?`, now(), id)
+	return err
+}
+
+// CountLibraryMediaFiles 统计库里已登记的文件数，用于删除前的告知。
+func (s *Store) CountLibraryMediaFiles(libraryID int64) (int, error) {
+	var n int
+	err := s.DB.QueryRow(`SELECT count(*) FROM media_files WHERE library_id=?`, libraryID).Scan(&n)
+	return n, err
+}
+
+// CountOrphanMetadata 统计没有任何文件挂载的条目数。
+func (s *Store) CountOrphanMetadata() (int, error) {
+	var n int
+	err := s.DB.QueryRow(`SELECT count(*) FROM metadata m WHERE NOT EXISTS(
+		SELECT 1 FROM media_files mf WHERE mf.metadata_id=m.id)`).Scan(&n)
+	return n, err
 }
 
 func boolInt(b bool) int {

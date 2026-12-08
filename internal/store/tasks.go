@@ -184,6 +184,41 @@ func (s *Store) RetryTask(id int64) (int64, error) {
 	return s.EnqueueTask(t.Type, t.Payload, t.Priority, t.ParentID, "pending")
 }
 
+// RecoverInterruptedTasks 在启动时回收上次进程遗留的 running 任务。
+// 未达重试上限的重回 pending 交由 worker 再跑一次；已达上限的直接判失败。
+// 否则被强杀的任务会永久停留在 running，总览的运行数与真实情况不符。
+func (s *Store) RecoverInterruptedTasks(maxAttempts int) (recovered, failed int, err error) {
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	ts := now()
+	res, err := s.DB.Exec(`UPDATE tasks SET status='pending',started_at='',updated_at=?
+		WHERE status='running' AND attempts<?`, ts, maxAttempts)
+	if err != nil {
+		return 0, 0, err
+	}
+	if n, affectedErr := res.RowsAffected(); affectedErr == nil {
+		recovered = int(n)
+	}
+	res, err = s.DB.Exec(`UPDATE tasks SET status='failed',error=?,finished_at=?,updated_at=?
+		WHERE status='running'`, "进程中断，且已达最大尝试次数", ts, ts, ts)
+	if err != nil {
+		return recovered, 0, err
+	}
+	if n, affectedErr := res.RowsAffected(); affectedErr == nil {
+		failed = int(n)
+	}
+	return recovered, failed, nil
+}
+
+// HasActiveTaskWithPayload 判断同参数的同类任务是否已在队列里，供定时器避免重复入队。
+func (s *Store) HasActiveTaskWithPayload(taskType, payload string) (bool, error) {
+	var n int
+	err := s.DB.QueryRow(`SELECT count(*) FROM tasks
+		WHERE type=? AND payload=? AND status IN ('pending','running')`, taskType, payload).Scan(&n)
+	return n > 0, err
+}
+
 func (s *Store) AppendTaskLog(taskID int64, level, text string) error {
 	_, err := s.DB.Exec(`INSERT INTO task_logs(task_id,level,text,at) VALUES(?,?,?,?)`, taskID, level, text, now())
 	return err

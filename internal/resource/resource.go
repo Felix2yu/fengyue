@@ -32,6 +32,16 @@ func New(st *store.Store, dataDir string) *Store {
 
 // Acquire 下载并登记资源；同一 URL 只落一份字节。
 func (s *Store) Acquire(ctx context.Context, rawURL string) (*model.Resource, error) {
+	return s.acquire(ctx, rawURL, false)
+}
+
+// AcquireImage 只接受图片资源。代理回源时用它挡住非图片响应，
+// 避免把任意 URL 的字节写进资源库。
+func (s *Store) AcquireImage(ctx context.Context, rawURL string) (*model.Resource, error) {
+	return s.acquire(ctx, rawURL, true)
+}
+
+func (s *Store) acquire(ctx context.Context, rawURL string, imageOnly bool) (*model.Resource, error) {
 	if strings.TrimSpace(rawURL) == "" {
 		return nil, nil
 	}
@@ -41,6 +51,9 @@ func (s *Store) Acquire(ctx context.Context, rawURL string) (*model.Resource, er
 	if existing, err := s.store.GetResource(rawURL); err != nil {
 		return nil, err
 	} else if existing != nil {
+		if imageOnly && !strings.HasPrefix(existing.MimeType, "image/") {
+			return nil, fmt.Errorf("资源不是图片: %s", existing.MimeType)
+		}
 		return existing, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -67,6 +80,10 @@ func (s *Store) Acquire(ctx context.Context, rawURL string) (*model.Resource, er
 	hash := hex.EncodeToString(sum[:])
 	ext := extFromURL(rawURL)
 	ext = sniffExt(data, ext)
+	mimeType := sniffMIME(ext, resp.Header.Get("Content-Type"))
+	if imageOnly && !strings.HasPrefix(mimeType, "image/") {
+		return nil, fmt.Errorf("资源不是图片: %s", mimeType)
+	}
 	rel := filepath.Join(hash[:2], hash[2:4], hash+ext)
 	path := filepath.Join(s.dir, rel)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -80,7 +97,7 @@ func (s *Store) Acquire(ctx context.Context, rawURL string) (*model.Resource, er
 		return nil, err
 	}
 	r := &model.Resource{
-		URL: rawURL, FilePath: rel, MimeType: sniffMIME(ext, resp.Header.Get("Content-Type")),
+		URL: rawURL, FilePath: rel, MimeType: mimeType,
 		ContentHash: hash, Meta: model.JSONMap{},
 	}
 	if err := s.store.SaveResource(r); err != nil {

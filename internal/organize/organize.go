@@ -33,14 +33,16 @@ func New(st *store.Store, res *resource.Store, safeDirs ...string) *Service {
 var tokenPattern = regexp.MustCompile(`\{([a-z_]+)\??\}`)
 var optionalPattern = regexp.MustCompile(`\[([^\[\]]*)\]`)
 
-// Render 渲染路径模板。可选组 [] 内任一占位符为空时整段丢弃。
+// Render 渲染路径模板。可选组 [] 内变量全为空时整段丢弃。
+// 组内只有字面量（无占位符）时按普通文本保留；这一条与前端预览 renderTemplate 严格一致。
 func Render(tpl string, fields map[string]string) string {
 	tpl = optionalPattern.ReplaceAllStringFunc(tpl, func(group string) string {
 		inner := strings.TrimSuffix(strings.TrimPrefix(group, "["), "]")
-		if strings.TrimSpace(tokenPattern.ReplaceAllString(inner, "")) != "" {
+		matches := tokenPattern.FindAllStringSubmatch(inner, -1)
+		if len(matches) == 0 {
 			return inner
 		}
-		for _, m := range tokenPattern.FindAllStringSubmatch(inner, -1) {
+		for _, m := range matches {
 			if fields[strings.TrimSuffix(m[1], "?")] != "" {
 				return inner
 			}

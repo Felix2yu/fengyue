@@ -230,14 +230,19 @@ type Library struct {
 	SubtitleExts   StringList `json:"subtitle_extensions"`
 	CreatedAt      string     `json:"created_at"`
 	UpdatedAt      string     `json:"updated_at"`
+	// FileCount / MetadataCount 只由列表接口填充，用于卡片展示库体量。
+	FileCount     int `json:"file_count"`
+	MetadataCount int `json:"metadata_count"`
 }
 
-// MediaFile 是磁盘视频的索引行。
+// MediaFile 是磁盘视频的索引行。Number/Title 来自关联条目，便于文件页直接定位番号。
 type MediaFile struct {
 	ID                int64  `json:"id"`
 	Path              string `json:"path"`
 	LibraryID         int64  `json:"library_id"`
 	MetadataID        OptID  `json:"metadata_id"`
+	Number            string `json:"number"`
+	Title             string `json:"title"`
 	Size              int64  `json:"size"`
 	Definition        string `json:"definition"`
 	Mosaic            string `json:"mosaic"`

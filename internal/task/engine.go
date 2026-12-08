@@ -50,8 +50,17 @@ func New(cfg config.Config, st *store.Store) *Engine {
 	}
 }
 
+// MaxAttempts 是单条任务的最大尝试次数（含进程中断后的重跑）。
+const MaxAttempts = 3
+
 // Start 启动 N 个 worker；N 与轮询间隔都由热配置决定。
 func (e *Engine) Start() {
+	recovered, failed, err := e.store.RecoverInterruptedTasks(MaxAttempts)
+	if err != nil {
+		log.Printf("回收中断任务失败: %v", err)
+	} else if recovered > 0 || failed > 0 {
+		log.Printf("回收中断任务：重新排队 %d 条，判定失败 %d 条", recovered, failed)
+	}
 	cfg, err := e.store.GetSettings()
 	if err != nil {
 		cfg = config.DefaultSettings()

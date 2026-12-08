@@ -37,6 +37,47 @@ func ParseNumber(text string) string {
 	return ""
 }
 
+// looseNumber 允许字母数字与连字符/下划线的规范形态，用于兜住 FC2-PPV-123456 这类多段番号。
+var looseNumber = regexp.MustCompile(`^[A-Z0-9]{2,20}(?:[-_][A-Z0-9]{1,10})*$`)
+
+// NormalizeNumber 把用户输入收敛成入库番号；无法识别时返回空串。
+// 建档、批量导入与刮削都走这里，避免「无效番号也建了档」。
+func NormalizeNumber(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	upper := strings.ToUpper(text)
+	if !looseNumber.MatchString(upper) {
+		if n := ParseNumber(text); n != "" {
+			return n
+		}
+		return ""
+	}
+	// 多段形态（FC2-PPV-123456）保留原样：ParseNumber 只会取到 PPV-123456，会把前缀截掉。
+	// 但多段本身不构成番号依据 —— "NOT-A-NUMBER" 也是多段，必须同时含有数字才算。
+	if strings.Count(upper, "-") > 1 && digitCount(upper) >= 3 {
+		return upper
+	}
+	if n := ParseNumber(text); n != "" {
+		return n
+	}
+	if digitCount(upper) >= 3 {
+		return upper
+	}
+	return ""
+}
+
+func digitCount(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			n++
+		}
+	}
+	return n
+}
+
 // DetectContentType 按番号前缀与路径关键词判定类型。
 // 可取 censored / uncensored / chinese / unknown；番号不可改，因此类型只在此刻落定。
 func DetectContentType(number, path string) string {

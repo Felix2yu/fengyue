@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -24,17 +25,52 @@ func (s *Server) handleAgentGuide(w http.ResponseWriter, _ *http.Request) {
 所有 /api/* 端点需 Authorization: Bearer <token>（浏览器登录后使用 Cookie）。
 token 在容器首次启动时打印到 docker logs，也可从数据目录 token 文件读取。
 
-常用端点：
+只读：
   GET  /api/health                 就绪探测（免鉴权）
+  GET  /api/stats                  全局计数（片库/文件/库/订阅/任务）
   GET  /api/metadata               分页浏览番号条目
   GET  /api/metadata/{id}          条目详情（含 raw 与来源）
-  POST /api/scrape                 {"number":"ABC-123"} 发起刮削
-  POST /api/tasks                   {"type":"scan_library","payload":{}}
+  GET  /api/media?library_id=&content_type=
+                                   媒体文件索引（含关联番号）
   GET  /api/tasks?status=failed    查询任务状态
   GET  /api/config                 查看热配置（来源与字段优先级）
-  PATCH /api/config                整体替换某个配置段
 
+建档与刮削：
+  POST /api/metadata               {"number":"ABC-123"} 仅建档，番号需可识别
+  POST /api/metadata/import        {"text":"ABC-123\nDEF-456","scrape":true}
+                                   批量建档，逐行回执 invalid / existed
+  POST /api/scrape                 {"number":"ABC-123"} 发起刮削
+  POST /api/metadata/batch/scrape  {"ids":[1,2]} 批量重新刮削
+  POST /api/metadata/batch         {"ids":[1],"action":"favorite|unfavorite|delete"}
+  POST /api/metadata/merge         {"target_id":1,"source_id":2}
+
+媒体库与整理：
+  POST /api/libraries/{id}/scan    扫描并回收已消失文件的索引
+  POST /api/organize               {"media_file_id":1} 按模板落盘
+  POST /api/media/batch/delete     {"ids":[1]} 只删索引，不动磁盘
+  POST /api/media/{id}/detach      解除文件与条目的绑定
+
+任务：任务按类型入队，调度由各业务端点负责，没有通用的 POST /api/tasks。
+  GET  /api/tasks/{id}/logs        单任务叙事日志
+  POST /api/tasks/batch            {"task_ids":[1],"action":"cancel|delete|retry"}
+                                   cancel 只对排队中生效，delete 只对已结束生效
+                                   回执 affected / skipped，skipped 即被规则挡下的条数
 写入类操作只经 REST；不要直接修改 SQLite。`))
+}
+
+// handleStats 用一次查询供齐首页所需的计数，替代前端十余个分页请求。
+func (s *Server) handleStats(w http.ResponseWriter, _ *http.Request) {
+	cfg, err := s.store.GetSettings()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	stats, err := s.store.GetStats(cfg.FeatureTags.Favorite)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -195,9 +231,20 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.store.GetResource(raw)
-	if err != nil || res == nil {
-		writeError(w, http.StatusNotFound, "资源尚未缓存")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if res == nil {
+		// 未缓存时按需回源：历史条目与关闭「下载海报」的部署也能出图。
+		// 只接受图片，避免这个端点被当成通用下载代理。
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		res, err = s.resources.AcquireImage(ctx, raw)
+		if err != nil || res == nil {
+			writeError(w, http.StatusNotFound, "资源尚未缓存，且按需回源失败")
+			return
+		}
 	}
 	f, err := os.Open(s.resources.LocalPath(res))
 	if err != nil {
