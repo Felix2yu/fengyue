@@ -1,0 +1,72 @@
+package api
+
+import "net/http"
+
+func (s *Server) routes() {
+	m := s.mux
+	m.HandleFunc("GET /api/health", s.handleHealth)
+	m.HandleFunc("GET /api/agent-guide", s.handleAgentGuide)
+	m.HandleFunc("POST /api/auth/login", s.handleLogin)
+	m.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
+	m.HandleFunc("GET /api/system", s.handleSystem)
+
+	m.HandleFunc("GET /api/config", s.handleGetConfig)
+	m.HandleFunc("PATCH /api/config", s.handlePatchConfig)
+
+	m.HandleFunc("GET /api/libraries", s.handleListLibraries)
+	m.HandleFunc("POST /api/libraries", s.handleCreateLibrary)
+	m.HandleFunc("PATCH /api/libraries/{id}", s.handleUpdateLibrary)
+	m.HandleFunc("DELETE /api/libraries/{id}", s.handleDeleteLibrary)
+	m.HandleFunc("POST /api/libraries/{id}/scan", s.handleScanLibrary)
+
+	m.HandleFunc("GET /api/media", s.handleListMedia)
+	m.HandleFunc("POST /api/media/batch/delete", s.handleDeleteMedia)
+
+	m.HandleFunc("GET /api/metadata", s.handleListMetadata)
+	m.HandleFunc("POST /api/metadata", s.handleCreateMetadata)
+	m.HandleFunc("POST /api/metadata/batch/scrape", s.handleBatchScrape)
+	m.HandleFunc("POST /api/metadata/batch", s.handleMetadataBatch)
+	m.HandleFunc("POST /api/metadata/merge", s.handleMergeMetadata)
+	m.HandleFunc("GET /api/metadata/{id}", s.handleGetMetadata)
+	m.HandleFunc("PATCH /api/metadata/{id}", s.handlePatchMetadata)
+	m.HandleFunc("DELETE /api/metadata/{id}", s.handleDeleteMetadata)
+	m.HandleFunc("PUT /api/metadata/{id}/locks", s.handleMetadataLocks)
+	m.HandleFunc("POST /api/metadata/{id}/comments", s.handleAddComment)
+	m.HandleFunc("PATCH /api/comments/{id}", s.handleUpdateComment)
+	m.HandleFunc("DELETE /api/comments/{id}", s.handleDeleteComment)
+	m.HandleFunc("POST /api/metadata/{id}/tags", s.handleMetadataTag)
+
+	m.HandleFunc("GET /api/tags", s.handleListTags)
+
+	m.HandleFunc("GET /api/tasks", s.handleListTasks)
+	m.HandleFunc("GET /api/tasks/{id}", s.handleGetTask)
+	m.HandleFunc("GET /api/tasks/{id}/logs", s.handleTaskLogs)
+	m.HandleFunc("POST /api/tasks/batch", s.handleTaskBatch)
+	m.HandleFunc("POST /api/tasks/worker", s.handleWorkerControl)
+
+	m.HandleFunc("GET /api/feeds", s.handleListFeeds)
+	m.HandleFunc("POST /api/feeds", s.handleCreateFeed)
+	m.HandleFunc("PATCH /api/feeds/{id}", s.handleUpdateFeed)
+	m.HandleFunc("DELETE /api/feeds/{id}", s.handleDeleteFeed)
+	m.HandleFunc("POST /api/feeds/{id}/fetch", s.handleFetchFeed)
+	m.HandleFunc("GET /api/feeds/{id}/items", s.handleFeedItems)
+
+	m.HandleFunc("GET /api/schedules", s.handleListSchedules)
+	m.HandleFunc("POST /api/schedules", s.handleCreateSchedule)
+	m.HandleFunc("PATCH /api/schedules/{id}", s.handleUpdateSchedule)
+	m.HandleFunc("DELETE /api/schedules/{id}", s.handleDeleteSchedule)
+	m.HandleFunc("POST /api/schedules/{id}/trigger", s.handleTriggerSchedule)
+
+	m.HandleFunc("GET /api/resources/{hash}", s.handleResource)
+	m.HandleFunc("GET /api/proxy", s.handleProxy)
+	m.HandleFunc("GET /api/files", s.handleFiles)
+
+	m.HandleFunc("POST /api/scrape", s.handleScrape)
+	m.HandleFunc("POST /api/organize", s.handleOrganize)
+	m.HandleFunc("POST /api/cleanup", s.handleCleanup)
+
+	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "接口不存在")
+	})
+	m.HandleFunc("/", s.serveStatic)
+}

@@ -1,0 +1,90 @@
+@import 'tailwindcss';
+
+:root {
+  color-scheme: dark;
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: #0a0e17;
+  color: #dbe2ee;
+  font-size: 13px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a3446 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #2a3446;
+  border-radius: 8px;
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+}
+
+input,
+select,
+textarea {
+  background: #111827;
+  border: 1px solid #253046;
+  color: #e5e7eb;
+  border-radius: 6px;
+  padding: 5px 8px;
+  outline: none;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: #4f7cff;
+  box-shadow: 0 0 0 2px rgb(79 124 255 / 15%);
+}
+
+button {
+  cursor: pointer;
+}
+
+.panel {
+  background: #111725;
+  border: 1px solid #1e293b;
+  border-radius: 10px;
+}
+
+.hairline {
+  border-color: #1e293b;
+}
+
+.muted {
+  color: #7f8ba3;
+}
+
+.poster-fallback {
+  background: linear-gradient(145deg, #172033, #0e1524);
+}

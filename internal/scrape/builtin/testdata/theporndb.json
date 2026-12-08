@@ -1,0 +1,18 @@
+{
+  "data": [
+    {
+      "id": "tpdb-1",
+      "external_id": "ABC-123",
+      "title": "TPDB 样例作品",
+      "description": "TPDB 剧情简介",
+      "date": "2025-05-08",
+      "rating": 4.0,
+      "site": {"name": "片商T"},
+      "performers": [{"name": "演员E"}],
+      "tags": [{"name": "标签T"}],
+      "directors": [{"name": "导演T"}],
+      "posters": {"full": "https://img.test/poster.jpg"},
+      "background": {"small": "https://img.test/thumb.jpg"}
+    }
+  ]
+}

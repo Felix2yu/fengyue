@@ -1,0 +1,29 @@
+services:
+  fengyue:
+    image: ghcr.io/felix2yu/fengyue:latest
+    container_name: fengyue
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      FENGYUE_DATA_DIR: /app/data
+      # 首次启动自动生成并打印 token；也可显式指定或设为 off（仅限反代已鉴权）
+      # FENGYUE_TOKEN: your-token-here
+      FENGYUE_SAFE_DIRS: /app/data /media
+      # 可选：Chromium 不进入本镜像；已实测 headless-shell 与 browserless 四类端点
+      # FENGYUE_CDP_URL: http://192.168.0.100:3211
+      # FENGYUE_CDP_URL: ws://192.168.0.100:3210/
+      BACKUP_SQLITE_CMD: /app/fengyue backup
+    volumes:
+      - ./data:/app/data
+      # - /path/to/media:/media:ro
+    labels:
+      backup.provider: sqlite
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:8787/api/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

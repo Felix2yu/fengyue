@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+  repository_dispatch:
+    types: [base-image-updated]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    uses: Felix2yu/.github/.github/workflows/reusable-test.yml@v1
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+    with:
+      go-dir: .
+      test-packages: ./...
+      web-dir: web
+      web-build-command: pnpm run check && pnpm run build
+      web-test-command: ''
+      web-lint-command: pnpm run lint
+      frontend-stage-command: mkdir -p internal/web/dist && cp -R web/dist/. internal/web/dist/
+
+  image:
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    uses: Felix2yu/.github/.github/workflows/reusable-image.yml@v1
+    with:
+      go-dir: .
+      main-package: ./cmd/fengyue
+      binary-name: fengyue
+      image-name: ghcr.io/felix2yu/fengyue
+      web-dir: web
+      web-build-command: pnpm run check && pnpm run build
+      frontend-stage-command: mkdir -p internal/web/dist && cp -R web/dist/. internal/web/dist/

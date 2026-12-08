@@ -1,0 +1,319 @@
+package task
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/Felix2yu/fengyue/internal/model"
+	"github.com/Felix2yu/fengyue/internal/parsing"
+	"github.com/Felix2yu/fengyue/internal/scrape"
+)
+
+func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {
+	cfg, err := e.store.GetSettings()
+	if err != nil {
+		return nil, err
+	}
+	result := model.JSONMap{"files": 0, "new": 0, "queued": 0, "skipped": 0}
+	var libs []model.Library
+	if id := intField(t.Payload, "library_id"); id > 0 {
+		lib, err := e.store.GetLibrary(id)
+		if err != nil || lib == nil {
+			return result, fmt.Errorf("媒体库不存在: %d", id)
+		}
+		libs = []model.Library{*lib}
+	} else {
+		libs, err = e.store.ListLibraries()
+		if err != nil {
+			return result, err
+		}
+	}
+	exts := map[string]bool{}
+	for _, ext := range cfg.MediaExtensions {
+		exts[strings.ToLower(ext)] = true
+	}
+	for _, lib := range libs {
+		root, err := filepath.Abs(lib.RootPath)
+		if err != nil {
+			return result, err
+		}
+		if stat, err := os.Stat(root); err != nil || !stat.IsDir() {
+			return result, fmt.Errorf("媒体库根目录不可读: %s", root)
+		}
+		skips := compilePatterns(lib.SkipPatterns)
+		trailer := compilePattern(lib.TrailerPattern)
+		log(fmt.Sprintf("扫描媒体库: %s", root))
+		err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil
+			}
+			if entry.IsDir() {
+				if strings.HasPrefix(entry.Name(), ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !exts[strings.ToLower(filepath.Ext(entry.Name()))] {
+				return nil
+			}
+			if matchesAny(skips, entry.Name()) || (trailer != nil && trailer.MatchString(entry.Name())) {
+				result["skipped"] = result["skipped"].(int) + 1
+				return nil
+			}
+			stat, err := entry.Info()
+			if err != nil {
+				return nil
+			}
+			if lib.MinFileSize > 0 && stat.Size() < lib.MinFileSize {
+				result["skipped"] = result["skipped"].(int) + 1
+				return nil
+			}
+			info := parsing.ParsePath(path, cfg.SubtitleExts)
+			if info.Number == "" {
+				result["skipped"] = result["skipped"].(int) + 1
+				return nil
+			}
+			m, err := e.store.GetMetadataByNumber(info.Number)
+			if err != nil {
+				return err
+			}
+			isNew := m == nil
+			if isNew {
+				contentType := info.ContentType
+				if contentType == "unknown" {
+					contentType = parsing.DetectContentType(info.Number, path)
+				}
+				m = &model.Metadata{Number: info.Number, ContentType: contentType}
+				if _, err := e.store.UpsertMetadata(m); err != nil {
+					return err
+				}
+			}
+			f := &model.MediaFile{
+				Path: path, LibraryID: lib.ID, MetadataID: model.SomeID(m.ID), Size: stat.Size(),
+				Definition: info.Definition, Mosaic: info.Mosaic,
+				HasSubtitle: info.HasSubtitle, HasSubtitleInName: info.HasSubtitleInName,
+			}
+			if _, err := e.store.UpsertMediaFile(f); err != nil {
+				return err
+			}
+			result["files"] = result["files"].(int) + 1
+			if isNew {
+				result["new"] = result["new"].(int) + 1
+			}
+			if lib.Automation == "scrape" && len(m.Raw) == 0 {
+				if _, err := e.Enqueue("scrape", map[string]any{
+					"number": info.Number, "media_file_id": f.ID, "content_type": m.ContentType,
+				}, 1, model.NoID()); err != nil {
+					log(fmt.Sprintf("刮削入队失败 %s: %v", info.Number, err))
+				} else {
+					result["queued"] = result["queued"].(int) + 1
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return result, err
+		}
+	}
+	return result, nil
+}
+
+func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {
+	cfg, err := e.store.GetSettings()
+	if err != nil {
+		return nil, err
+	}
+	number := stringField(t.Payload, "number")
+	mediaFileID := intField(t.Payload, "media_file_id")
+	if number == "" && mediaFileID > 0 {
+		f, err := e.store.GetMediaFile(mediaFileID)
+		if err != nil || f == nil {
+			return nil, fmt.Errorf("媒体文件不存在: %d", mediaFileID)
+		}
+		m, err := e.store.GetMetadata(f.MetadataID.ID)
+		if err == nil && m != nil {
+			number = m.Number
+		}
+	}
+	if number == "" {
+		return nil, fmt.Errorf("刮削任务缺少番号")
+	}
+	m, err := e.store.GetMetadataByNumber(number)
+	if err != nil {
+		return nil, err
+	}
+	if m == nil {
+		contentType := stringField(t.Payload, "content_type")
+		if contentType == "" {
+			contentType = parsing.DetectContentType(number, "")
+		}
+		m = &model.Metadata{Number: number, ContentType: contentType}
+	}
+	useCache := cfg.Scraping.UseCache
+	if _, exists := t.Payload["use_cache"]; exists {
+		useCache = boolField(t.Payload, "use_cache")
+	}
+	log(fmt.Sprintf("刮削 %s（缓存=%t）", number, useCache))
+	results := e.scraper.FetchAll(ctx, number, m.ContentType, useCache, m.Raw)
+	fields, sources, raw, scores := scrape.Aggregate(results, cfg, m.ContentType)
+	for site, data := range raw {
+		if m.Raw == nil {
+			m.Raw = model.RawMap{}
+		}
+		m.Raw[site] = data
+	}
+	m.ApplyFields(fields, sources, false)
+	if len(scores) > 0 {
+		m.Scores = scores
+	}
+	if _, err := e.store.UpsertMetadata(m); err != nil {
+		return nil, err
+	}
+	for _, r := range results {
+		if r.Err != nil {
+			log(fmt.Sprintf("来源 %s 失败: %v", r.SiteID, r.Err))
+		}
+	}
+	if cfg.Scraping.DownloadPoster && m.PosterURL != "" {
+		if _, err := e.resources.Acquire(ctx, m.PosterURL); err != nil {
+			log(fmt.Sprintf("海报本地化失败: %v", err))
+		}
+	}
+	if cfg.Scraping.DownloadFanart {
+		for _, u := range m.Fanart {
+			if _, err := e.resources.Acquire(ctx, u); err != nil {
+				log(fmt.Sprintf("剧照本地化失败: %v", err))
+			}
+		}
+	}
+	if cfg.Scraping.AutoOrganize && mediaFileID > 0 {
+		f, err := e.store.GetMediaFile(mediaFileID)
+		if err == nil && f != nil {
+			lib, err := e.store.GetLibrary(f.LibraryID)
+			if err == nil && lib != nil && lib.AutoOrganize {
+				if _, err := e.Enqueue("organize", map[string]any{"media_file_id": mediaFileID}, 1, model.SomeID(t.ID)); err != nil {
+					log(fmt.Sprintf("自动整理入队失败: %v", err))
+				}
+			}
+		}
+	}
+	errs := []string{}
+	for _, r := range results {
+		if r.Err != nil {
+			errs = append(errs, r.SiteID+": "+r.Err.Error())
+		}
+	}
+	return model.JSONMap{
+		"number": number, "sites": len(results), "fields": len(fields),
+		"metadata_id": m.ID, "errors": errs,
+	}, nil
+}
+
+func (e *Engine) handleOrganize(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {
+	id := intField(t.Payload, "media_file_id")
+	if id <= 0 {
+		return nil, fmt.Errorf("整理任务缺少 media_file_id")
+	}
+	return e.organizer.Organize(ctx, id, log)
+}
+
+func (e *Engine) handleFeedFetch(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {
+	total := model.JSONMap{"new": 0, "duplicate": 0, "queued": 0, "skipped": 0, "feeds": 0}
+	var feeds []model.Feed
+	if id := intField(t.Payload, "feed_id"); id > 0 {
+		f, err := e.store.GetFeed(id)
+		if err != nil || f == nil {
+			return total, fmt.Errorf("订阅源不存在: %d", id)
+		}
+		feeds = []model.Feed{*f}
+	} else {
+		all, err := e.store.ListFeeds()
+		if err != nil {
+			return total, err
+		}
+		for _, f := range all {
+			if f.Enabled {
+				feeds = append(feeds, f)
+			}
+		}
+	}
+	enqueue := func(number, contentType string) error {
+		_, err := e.Enqueue("scrape", map[string]any{"number": number, "content_type": contentType}, 1, model.NoID())
+		return err
+	}
+	for _, f := range feeds {
+		log(fmt.Sprintf("拉取订阅: %s", f.Name))
+		res, err := e.feeds.Fetch(ctx, f.ID, enqueue, log)
+		if err != nil {
+			log(fmt.Sprintf("订阅 %s 失败: %v", f.Name, err))
+			continue
+		}
+		total["feeds"] = total["feeds"].(int) + 1
+		for _, k := range []string{"new", "duplicate", "queued", "skipped"} {
+			if v, ok := res[k].(int); ok {
+				total[k] = total[k].(int) + v
+			}
+		}
+	}
+	return total, nil
+}
+
+func (e *Engine) handleCleanup(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {
+	resources, err := e.store.ListResources()
+	if err != nil {
+		return nil, err
+	}
+	removed := 0
+	for _, r := range resources {
+		used := 0
+		err := e.store.DB.QueryRow(`SELECT count(*) FROM metadata WHERE instr(poster_url,?)>0 OR instr(thumb_url,?)>0 OR instr(fanart,?)>0`, r.URL, r.URL, r.URL).Scan(&used)
+		if err != nil {
+			return nil, err
+		}
+		if used > 0 {
+			continue
+		}
+		if _, err := e.store.DB.Exec(`DELETE FROM resources WHERE url=?`, r.URL); err != nil {
+			return nil, err
+		}
+		if err := e.resources.RemoveFile(&r); err != nil {
+			log(fmt.Sprintf("删除资源文件失败: %v", err))
+		}
+		removed++
+	}
+	return model.JSONMap{"removed_resources": removed}, nil
+}
+
+func compilePattern(expr string) *regexp.Regexp {
+	if strings.TrimSpace(expr) == "" {
+		return nil
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil
+	}
+	return re
+}
+
+func compilePatterns(exprs []string) []*regexp.Regexp {
+	out := []*regexp.Regexp{}
+	for _, expr := range exprs {
+		if re := compilePattern(expr); re != nil {
+			out = append(out, re)
+		}
+	}
+	return out
+}
+
+func matchesAny(patterns []*regexp.Regexp, text string) bool {
+	for _, re := range patterns {
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}

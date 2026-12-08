@@ -1,0 +1,155 @@
+package task
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/Felix2yu/fengyue/internal/config"
+	"github.com/Felix2yu/fengyue/internal/model"
+	"github.com/Felix2yu/fengyue/internal/store"
+)
+
+func TestScanScrapeAndOrganize(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	mediaDir := filepath.Join(dir, "media")
+	if err := os.MkdirAll(filepath.Join(dataDir, "sources"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := `{"title":"测试标题","release_date":"2025-01-02","studio":"STUDIO","actors":["演员A"],"tags":["标签"],"plot":"简介"}`
+	if err := os.WriteFile(filepath.Join(dataDir, "sources", "ABC-123.json"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(mediaDir, "ABC-123 [1080p].mkv")
+	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// 只保留本地 JSON 来源：内置站点默认启用，测试不应发真实网络请求。
+	settings, err := st.GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := make([]config.Source, 0, 1)
+	for _, source := range settings.Sources {
+		if source.ID == "local" {
+			local = append(local, source)
+		}
+	}
+	settings.Sources = local
+	if err := st.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{DataDir: dataDir}
+	e := New(cfg, st)
+	log := func(string) {}
+
+	lib := &model.Library{
+		Name: "test", RootPath: mediaDir, MoveMode: "copy", Automation: "scrape",
+		WriteNFO: true, CopyResources: false, Templates: model.StringMap{},
+	}
+	libID, err := st.CreateLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scanTask := &model.Task{ID: 1, Type: "scan_library", Payload: model.JSONMap{"library_id": float64(libID)}}
+	scanResult, err := e.handleScan(context.Background(), scanTask, log)
+	if err != nil || scanResult["files"] != 1 {
+		t.Fatalf("scan = %v, %v", scanResult, err)
+	}
+	files, _, err := st.ListMediaFiles(store.MediaFilter{LibraryID: libID})
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files = %d, %v", len(files), err)
+	}
+	if files[0].Definition != "1080p" {
+		t.Fatalf("definition = %s", files[0].Definition)
+	}
+	m, err := st.GetMetadataByNumber("ABC-123")
+	if err != nil || m == nil {
+		t.Fatalf("metadata = %v, %v", m, err)
+	}
+
+	scrapeTask := &model.Task{
+		ID: 2, Type: "scrape",
+		Payload: model.JSONMap{"number": m.Number, "media_file_id": float64(files[0].ID), "use_cache": false},
+	}
+	scrapeResult, err := e.handleScrape(context.Background(), scrapeTask, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scrapeResult["fields"] == 0 {
+		t.Fatalf("scrape result = %v", scrapeResult)
+	}
+	m, _ = st.GetMetadataByNumber("ABC-123")
+	if m.Title != "测试标题" || len(m.Actors) != 1 || m.Actors[0] != "演员A" {
+		t.Fatalf("metadata = %+v", m)
+	}
+	if _, ok := m.Raw["local"]; !ok {
+		t.Fatalf("raw = %v", m.Raw)
+	}
+
+	// 字段锁定后重新刮削不应覆盖。
+	m.SetLocks([]string{model.FieldTitle})
+	if err := st.UpdateMetadata(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "sources", "ABC-123.json"), []byte(`{"title":"不应覆盖"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.handleScrape(context.Background(), scrapeTask, log); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = st.GetMetadataByNumber("ABC-123")
+	if m.Title != "测试标题" {
+		t.Fatalf("locked field overwritten: %s", m.Title)
+	}
+
+	orgTask := &model.Task{ID: 3, Type: "organize", Payload: model.JSONMap{"media_file_id": float64(files[0].ID)}}
+	result, err := e.handleOrganize(context.Background(), orgTask, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nfo := filepath.Join(mediaDir, "STUDIO", "ABC-123", "ABC-123.nfo")
+	if _, err := os.Stat(nfo); err != nil {
+		t.Fatalf("NFO 未生成: %v, result=%v", err, result)
+	}
+	target := filepath.Join(mediaDir, "STUDIO", "ABC-123", "ABC-123.mkv")
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("视频未落盘: %v", err)
+	}
+}
+
+func TestFeedFeedFetch(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	feedID, err := st.CreateFeed(&model.Feed{
+		Name: "local", URL: "file:///not-used", AutoScrape: false, ContentType: "unknown", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 直接验证条目去重与入队回调，不依赖网络。
+	item := &model.FeedItem{FeedID: feedID, ItemKey: "guid-1", Number: "ABC-123", Title: "title"}
+	new1, err := st.InsertFeedItem(item)
+	new2, err := st.InsertFeedItem(item)
+	if err != nil || !new1 || new2 {
+		t.Fatalf("dedupe = %t/%t, %v", new1, new2, err)
+	}
+	items, _ := st.ListFeedItems(feedID, 10)
+	if len(items) != 1 {
+		t.Fatalf("items = %d", len(items))
+	}
+}

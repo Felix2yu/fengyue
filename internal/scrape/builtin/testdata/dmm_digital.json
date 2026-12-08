@@ -1,0 +1,24 @@
+{
+  "data": {
+    "ppvContent": {
+      "title": "DMM 样例作品",
+      "description": "DMM 剧情简介",
+      "deliveryStartDate": "2025-05-06T00:00:00+09:00",
+      "duration": 120,
+      "actresses": [{"name": "演员A"}],
+      "directors": [{"name": "导演Z"}],
+      "series": {"name": "系列S"},
+      "maker": {"name": "片商X"},
+      "label": {"name": "发行Y"},
+      "genres": [{"name": "标签1"}],
+      "packageImage": {
+        "largeUrl": "https://pics.dmm.co.jp/digital/video/abc00123/abc00123pl.jpg",
+        "mediumUrl": "https://pics.dmm.co.jp/digital/video/abc00123/abc00123ps.jpg"
+      },
+      "sampleImages": [
+        {"imageUrl": "https://pics.dmm.co.jp/digital/video/abc00123/abc00123-1.jpg"}
+      ]
+    },
+    "reviewSummary": {"average": 4.2}
+  }
+}
