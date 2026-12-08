@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   Clapperboard,
   Heart,
   LayoutGrid,
   List,
+  ListPlus,
   Lock,
   LockOpen,
   RefreshCw,
@@ -15,15 +17,18 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  ApiError,
   api,
   imageUrl,
   query,
+  scoreValue,
   shortTime,
   sizeText,
   type MediaFile,
   type Metadata,
   type Page,
 } from '../api';
+import { BatchImportModal } from '../components/BatchImport';
 import {
   Badge,
   Button,
@@ -36,6 +41,7 @@ import {
   SectionTitle,
   type Tone,
 } from '../components/ui';
+import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
 
 interface Detail {
@@ -87,7 +93,7 @@ function fieldValue(item: Metadata, field: EditableField): string {
     case 'fanart':
       return item[field].join(', ');
     case 'score':
-      return String(Object.values(item.scores ?? {})[0] ?? '');
+      return scoreValue(item.scores);
     default:
       return item[field];
   }
@@ -138,7 +144,18 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const [locks, setLocks] = useState<string[]>([]);
   const [comment, setComment] = useState('');
   const [newTag, setNewTag] = useState('');
+  const [selectMode, setSelectMode] = useState(false);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [importing, setImporting] = useState(false);
+  const confirm = useConfirm();
   const limit = 24;
+
+  const closeDetail = useCallback(() => {
+    setSelected(null);
+    setDetail(null);
+    // setSelected 由 useUrlParams 提供，引用稳定，无需进依赖数组。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -168,14 +185,27 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
     if (selected === null) {
       return;
     }
+    let cancelled = false;
     api<Detail>(`/api/metadata/${selected}`)
       .then((res) => {
+        if (cancelled) return;
         setDetail(res);
         setDraft(Object.fromEntries(editableFields.map((f) => [f, fieldValue(res.item, f)])));
         setLocks([...res.item.locked_fields]);
       })
-      .catch((err: Error) => notify(err.message));
-  }, [selected, refresh, notify]);
+      .catch((err: Error) => {
+        if (cancelled) return;
+        // 条目已被删除时直接收起抽屉，不再弹「条目不存在」让人以为删除失败。
+        if (err instanceof ApiError && err.status === 404) {
+          closeDetail();
+          return;
+        }
+        notify(err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, refresh, notify, closeDetail]);
 
   const reload = () => setRefresh((v) => v + 1);
 
@@ -244,6 +274,83 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const isFavorite = detail?.user_tags.some((t) => t.name === detail.favorite_name) ?? false;
   const score = detail ? Object.entries(detail.item.scores ?? {}) : [];
 
+  const togglePick = (id: number) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const exitSelect = () => {
+    setSelectMode(false);
+    setPicked(new Set());
+  };
+
+  const batchMetadata = async (action: 'favorite' | 'unfavorite' | 'delete') => {
+    if (picked.size === 0) return;
+    try {
+      const res = await api<{ changed: number; missing: number[] }>('/api/metadata/batch', {
+        method: 'POST',
+        body: JSON.stringify({ ids: [...picked], action }),
+      });
+      const verb = action === 'delete' ? '已删除' : action === 'favorite' ? '已收藏' : '已取消收藏';
+      notify(
+        `${verb} ${res.changed} 条${
+          res.missing.length > 0 ? `，${res.missing.length} 条已不存在` : ''
+        }`,
+      );
+      exitSelect();
+      reload();
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
+
+  const batchScrape = async () => {
+    if (picked.size === 0) return;
+    try {
+      const res = await api<{ task_ids: number[]; missing: number[] }>(
+        '/api/metadata/batch/scrape',
+        { method: 'POST', body: JSON.stringify({ ids: [...picked] }) },
+      );
+      notify(
+        `已入队 ${res.task_ids.length} 个刮削任务${
+          res.missing.length > 0 ? `，${res.missing.length} 条已不存在` : ''
+        }`,
+      );
+      exitSelect();
+      reload();
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
+
+  const deleteDetail = () => {
+    if (!detail) return;
+    const target = detail.item;
+    confirm.ask({
+      title: `删除条目 ${target.number}？`,
+      description: '只删除条目及其标签、评论；磁盘上的视频文件与已落盘的 NFO 不受影响。',
+      confirmLabel: '删除条目',
+      action: async () => {
+        try {
+          await api('/api/metadata/batch', {
+            method: 'POST',
+            body: JSON.stringify({ ids: [target.id], action: 'delete' }),
+          });
+          setDetail(null);
+          setSelected(null);
+          reload();
+          notify('已删除条目');
+        } catch (err) {
+          notify((err as Error).message);
+        }
+      },
+    });
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageToolbar>
@@ -302,6 +409,17 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
         </select>
 
         <div className="ml-auto flex items-center gap-1.5">
+          <Button size="sm" onClick={() => setImporting(true)} title="批量导入番号">
+            <ListPlus size={12} /> 导入
+          </Button>
+          <Button
+            size="sm"
+            variant={selectMode ? 'primary' : 'secondary'}
+            onClick={() => (selectMode ? exitSelect() : setSelectMode(true))}
+            title="多选后可批量收藏、重刮、删除"
+          >
+            <Check size={12} /> {selectMode ? '退出多选' : '多选'}
+          </Button>
           <select value={sort} onChange={(e) => setSort(e.target.value)} className="w-full sm:w-28">
             <option value="updated_at">更新时间</option>
             <option value="release_date">发行日期</option>
@@ -346,12 +464,15 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
         ) : grid ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-7">
             {items.map((item) => {
-              const topScore = Object.values(item.scores ?? {})[0];
+              const topScore = scoreValue(item.scores);
+              const isPicked = picked.has(item.id);
               return (
                 <button
                   key={item.id}
-                  onClick={() => setSelected(item.id)}
-                  className="group overflow-hidden rounded-2xl border border-line/70 bg-tint text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-400/40 hover:shadow-[0_18px_40px_-24px_rgb(0_0_0/0.9)]"
+                  onClick={() => (selectMode ? togglePick(item.id) : setSelected(item.id))}
+                  className={`group overflow-hidden rounded-2xl border bg-tint text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-400/40 hover:shadow-[0_18px_40px_-24px_rgb(0_0_0/0.9)] ${
+                    isPicked ? 'border-indigo-400/70 ring-2 ring-indigo-500/30' : 'border-line/70'
+                  }`}
                 >
                   <div className="poster-fallback relative aspect-[3/4] w-full overflow-hidden">
                     <div className="flex h-full items-center justify-center text-ink-mute/65">
@@ -379,9 +500,20 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                         </Badge>
                       )}
                     </div>
-                    {topScore !== undefined && (
+                    {topScore !== '' && !selectMode && (
                       <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/50 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 backdrop-blur-sm">
-                        <Star size={9} className="fill-current" /> {String(topScore)}
+                        <Star size={9} className="fill-current" /> {topScore}
+                      </span>
+                    )}
+                    {selectMode && (
+                      <span
+                        className={`absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-md border backdrop-blur-sm ${
+                          isPicked
+                            ? 'border-indigo-300 bg-indigo-500 text-white'
+                            : 'border-white/60 bg-black/30 text-transparent'
+                        }`}
+                      >
+                        <Check size={12} />
                       </span>
                     )}
                     <div className="absolute bottom-2 left-2.5 flex items-center gap-2">
@@ -413,6 +545,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             <table className="table-base">
               <thead>
                 <tr>
+                  {selectMode && <th className="w-10" />}
                   <th>番号</th>
                   <th>标题</th>
                   <th>类型</th>
@@ -423,7 +556,22 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
               </thead>
               <tbody>
                 {items.map((item) => (
-                  <tr key={item.id} onClick={() => setSelected(item.id)} className="cursor-pointer">
+                  <tr
+                    key={item.id}
+                    onClick={() => (selectMode ? togglePick(item.id) : setSelected(item.id))}
+                    className={`cursor-pointer ${picked.has(item.id) ? 'bg-indigo-500/[0.06]' : ''}`}
+                  >
+                    {selectMode && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={picked.has(item.id)}
+                          onChange={() => togglePick(item.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`选择 ${item.number}`}
+                        />
+                      </td>
+                    )}
                     <td className="font-mono text-[12px] text-accent-ink">{item.number}</td>
                     <td className="max-w-md truncate text-ink-soft">{item.title || '—'}</td>
                     <td>
@@ -441,6 +589,54 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
           </div>
         )}
       </div>
+
+      {selectMode && (
+        <div className="panel flex shrink-0 flex-wrap items-center gap-2 px-3 py-2">
+          <span className="text-[12px] text-ink-soft">
+            已选 <span className="font-semibold text-ink tabular-nums">{picked.size}</span> 条
+          </span>
+          <Button size="sm" onClick={() => setPicked(new Set(items.map((item) => item.id)))}>
+            全选本页
+          </Button>
+          <Button size="sm" disabled={picked.size === 0} onClick={() => setPicked(new Set())}>
+            清空
+          </Button>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              disabled={picked.size === 0}
+              onClick={() => void batchMetadata('favorite')}
+            >
+              <Heart size={12} /> 收藏
+            </Button>
+            <Button
+              size="sm"
+              disabled={picked.size === 0}
+              onClick={() => void batchMetadata('unfavorite')}
+            >
+              取消收藏
+            </Button>
+            <Button size="sm" disabled={picked.size === 0} onClick={() => void batchScrape()}>
+              <RefreshCw size={12} /> 重新刮削
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={picked.size === 0}
+              onClick={() =>
+                confirm.ask({
+                  title: `删除 ${picked.size} 个条目？`,
+                  description: '只删除条目与它们的标签、评论；磁盘上的视频文件不受影响。',
+                  confirmLabel: '删除条目',
+                  action: () => batchMetadata('delete'),
+                })
+              }
+            >
+              <Trash2 size={12} /> 删除
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="flex shrink-0 items-center gap-3 text-[12px] text-ink-mute">
         <span>
@@ -473,16 +669,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
           }}
           footer={
             <>
-              <Button
-                variant="danger"
-                onClick={() =>
-                  enqueue(
-                    '/api/metadata/batch',
-                    { ids: [detail.item.id], action: 'delete' },
-                    '已删除条目',
-                  )
-                }
-              >
+              <Button variant="danger" onClick={deleteDetail}>
                 <Trash2 size={13} /> 删除
               </Button>
               <Button
@@ -794,6 +981,11 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             </div>
           </div>
         </Drawer>
+      )}
+
+      {confirm.element}
+      {importing && (
+        <BatchImportModal notify={notify} onClose={() => setImporting(false)} onDone={reload} />
       )}
     </div>
   );

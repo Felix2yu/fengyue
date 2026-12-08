@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Menu, Search, Sparkles, X } from 'lucide-react';
+import { ListPlus, Menu, Sparkles, X } from 'lucide-react';
 import { ApiError, api } from './api';
+import { BatchImportModal } from './components/BatchImport';
 import { ThemePicker } from './components/ThemePicker';
-import { Badge, Button, Modal, Spinner } from './components/ui';
+import { Button, Spinner } from './components/ui';
 import { navGroups, navItems, settingsItem, type Tab } from './nav';
 import FeedsPage from './pages/FeedsPage';
 import LibrariesPage from './pages/LibrariesPage';
@@ -57,8 +58,6 @@ export default function App() {
   const [pending, setPending] = useState(0);
   const [running, setRunning] = useState(0);
   const [quick, setQuick] = useState(false);
-  const [quickNumber, setQuickNumber] = useState('');
-  const [quickBusy, setQuickBusy] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [themeMode, setThemeMode] = useThemeMode();
 
@@ -119,25 +118,6 @@ export default function App() {
     if (next !== tab) window.history.pushState(null, '', `/${next}`);
     setTab(next);
     setSidebarOpen(false);
-  };
-
-  const quickScrape = async () => {
-    const number = quickNumber.trim();
-    if (!number) return;
-    setQuickBusy(true);
-    try {
-      const res = await api<{ task_id: number }>('/api/scrape', {
-        method: 'POST',
-        body: JSON.stringify({ number }),
-      });
-      notify(`刮削任务 #${res.task_id} 已入队`);
-      setQuick(false);
-      setQuickNumber('');
-    } catch (err) {
-      notify((err as Error).message);
-    } finally {
-      setQuickBusy(false);
-    }
   };
 
   if (!ready) {
@@ -330,8 +310,8 @@ export default function App() {
               )}
             </div>
             <Button variant="primary" onClick={() => setQuick(true)}>
-              <Search size={14} />
-              <span className="hidden sm:inline">快速刮削</span>
+              <ListPlus size={14} />
+              <span className="hidden sm:inline">添加影片</span>
             </Button>
           </div>
         </header>
@@ -350,48 +330,7 @@ export default function App() {
         </div>
       </main>
 
-      {quick && (
-        <Modal
-          title="快速刮削"
-          onClose={() => setQuick(false)}
-          footer={
-            <>
-              <Button onClick={() => setQuick(false)}>取消</Button>
-              <Button
-                variant="primary"
-                disabled={quickBusy || !quickNumber.trim()}
-                onClick={() => void quickScrape()}
-              >
-                {quickBusy ? <Spinner /> : <Sparkles size={14} />} 加入队列
-              </Button>
-            </>
-          }
-        >
-          <p className="mb-4 text-[12px] leading-6 text-ink-soft">
-            输入番号发起一次刮削。来源路由与字段优先级按热配置执行；也可以把 JSON 文件放入数据目录的
-            sources 子目录。
-          </p>
-          <div className="rounded-xl border border-line bg-canvas/50 p-3">
-            <label className="mb-1.5 block text-[11px] font-medium tracking-wide text-ink-mute uppercase">
-              番号
-            </label>
-            <input
-              value={quickNumber}
-              onChange={(e) => setQuickNumber(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void quickScrape();
-              }}
-              placeholder="例如 ABC-123"
-              className="w-full font-mono text-[14px]"
-              autoFocus
-            />
-          </div>
-          <div className="mt-3 flex items-center gap-2 text-[11px] text-ink-mute">
-            <Badge tone="blue">提示</Badge>
-            任务会进入持久化队列，可在「任务」页面查看实时日志。
-          </div>
-        </Modal>
-      )}
+      {quick && <BatchImportModal notify={notify} onClose={() => setQuick(false)} />}
 
       {toast && (
         <div

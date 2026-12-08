@@ -1,27 +1,53 @@
 import { useEffect, useState } from 'react';
-import { FileVideo, RefreshCw, Scissors, Trash2 } from 'lucide-react';
-import { api, query, shortTime, sizeText, type MediaFile, type Page } from '../api';
+import { ExternalLink, FileVideo, RefreshCw, Scissors, Trash2, Unlink } from 'lucide-react';
+import { api, query, shortTime, sizeText, type Library, type MediaFile, type Page } from '../api';
 import { Badge, Button, Empty, IconButton, PageToolbar, SearchField } from '../components/ui';
+import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
+
+const contentTypeOptions = [
+  { value: '', label: '全部类型' },
+  { value: 'censored', label: '有码' },
+  { value: 'uncensored', label: '无码' },
+  { value: 'chinese', label: '国产' },
+];
 
 export default function MediaPage({ notify }: { notify: (text: string) => void }) {
   const [params, setParams] = useUrlParams();
   const search = params.get('q') ?? '';
   const definition = params.get('definition') ?? '';
+  const libraryId = params.get('library_id') ?? '';
+  const contentType = params.get('type') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
-  const setSearch = (value: string) => setParams({ q: value, offset: undefined });
-  const setDefinition = (value: string) => setParams({ definition: value, offset: undefined });
+  const setParam = (patch: Record<string, string | number | undefined>) =>
+    setParams({ ...patch, offset: undefined });
   const setOffset = (value: number) => setParams({ offset: value || undefined });
   const [data, setData] = useState<MediaFile[]>([]);
+  const [libraries, setLibraries] = useState<Library[]>([]);
   const [total, setTotal] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const confirm = useConfirm();
   const limit = 50;
+
+  useEffect(() => {
+    api<{ items: Library[] }>('/api/libraries')
+      .then((res) => setLibraries(res.items))
+      .catch(() => undefined);
+  }, [refresh]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       api<Page<MediaFile>>(
-        `/api/media${query({ search, definition, offset, limit, sort_by: 'updated_at' })}`,
+        `/api/media${query({
+          search,
+          definition,
+          library_id: libraryId,
+          content_type: contentType,
+          offset,
+          limit,
+          sort_by: 'updated_at',
+        })}`,
       )
         .then((res) => {
           setData(res.items);
@@ -30,7 +56,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
         .catch((err: Error) => notify(err.message));
     }, 160);
     return () => clearTimeout(timer);
-  }, [search, definition, offset, refresh, notify]);
+  }, [search, definition, libraryId, contentType, offset, refresh, notify]);
 
   const act = async (path: string, body: unknown, message: string) => {
     try {
@@ -41,6 +67,26 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
     } catch (err) {
       notify((err as Error).message);
     }
+  };
+
+  const openMetadata = (id: number) => {
+    window.history.pushState(null, '', `/metadata?id=${id}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
+
+  const removeSelected = () => {
+    if (selected.size === 0) return;
+    confirm.ask({
+      title: `删除 ${selected.size} 条文件索引？`,
+      description: '只从索引里移除登记记录，磁盘上的视频文件不会被删除；再次扫描该目录会重新登记。',
+      confirmLabel: '删除索引',
+      action: () =>
+        act(
+          '/api/media/batch/delete',
+          { ids: [...selected] },
+          `已删除 ${selected.size} 条索引（磁盘文件未动）`,
+        ),
+    });
   };
 
   const toggle = (id: number) => {
@@ -59,19 +105,36 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
       <PageToolbar>
         <SearchField
           value={search}
-          onChange={(value) => {
-            setSearch(value);
-            setOffset(0);
-          }}
+          onChange={(value) => setParam({ q: value })}
           placeholder="搜索文件路径"
-          className="min-w-[200px] flex-1 md:max-w-sm"
+          className="min-w-[180px] flex-1 md:max-w-xs"
         />
         <select
+          value={libraryId}
+          onChange={(e) => setParam({ library_id: e.target.value })}
+          className="w-full sm:w-36"
+        >
+          <option value="">全部媒体库</option>
+          {libraries.map((library) => (
+            <option key={library.id} value={library.id}>
+              {library.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={contentType}
+          onChange={(e) => setParam({ type: e.target.value })}
+          className="w-full sm:w-28"
+        >
+          {contentTypeOptions.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <select
           value={definition}
-          onChange={(e) => {
-            setDefinition(e.target.value);
-            setOffset(0);
-          }}
+          onChange={(e) => setParam({ definition: e.target.value })}
           className="w-full sm:w-32"
         >
           <option value="">全部分辨率</option>
@@ -89,17 +152,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
               已选 {selected.size}
             </Badge>
           )}
-          <Button
-            variant="danger"
-            disabled={selected.size === 0}
-            onClick={() =>
-              act(
-                '/api/media/batch/delete',
-                { ids: [...selected] },
-                `已删除 ${selected.size} 条索引（不删磁盘文件）`,
-              )
-            }
-          >
+          <Button variant="danger" disabled={selected.size === 0} onClick={removeSelected}>
             <Trash2 size={13} /> 删除索引
           </Button>
           <IconButton title="刷新" onClick={() => setRefresh((v) => v + 1)}>
@@ -126,12 +179,13 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
                     aria-label="全选"
                   />
                 </th>
+                <th className="w-28">番号</th>
                 <th>文件路径</th>
-                <th>清晰度</th>
-                <th>性质</th>
-                <th>大小</th>
-                <th>更新</th>
-                <th className="w-12" />
+                <th className="w-20">清晰度</th>
+                <th className="w-40">性质</th>
+                <th className="w-20">大小</th>
+                <th className="w-28">更新</th>
+                <th className="w-28" />
               </tr>
             </thead>
             <tbody>
@@ -144,6 +198,21 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
                       onChange={() => toggle(file.id)}
                       aria-label={`选择 ${file.path}`}
                     />
+                  </td>
+                  <td>
+                    {file.number ? (
+                      <button
+                        className="font-mono text-[12px] text-accent-ink transition-colors hover:underline"
+                        title={file.title || '查看条目'}
+                        onClick={() => file.metadata_id && openMetadata(file.metadata_id)}
+                      >
+                        {file.number}
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-amber-ink" title="文件名里没有识别出番号">
+                        未识别
+                      </span>
+                    )}
                   </td>
                   <td
                     className="max-w-2xl truncate font-mono text-[11.5px] text-ink-soft"
@@ -170,14 +239,53 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
                   <td className="text-[12px] text-ink-mute tabular-nums">{sizeText(file.size)}</td>
                   <td className="text-[12px] text-ink-mute">{shortTime(file.updated_at)}</td>
                   <td>
-                    <IconButton
-                      title="整理落盘"
-                      onClick={() =>
-                        void act('/api/organize', { media_file_id: file.id }, '整理任务已入队')
-                      }
-                    >
-                      <Scissors size={13} />
-                    </IconButton>
+                    <div className="flex items-center gap-1">
+                      {file.metadata_id ? (
+                        <IconButton
+                          title="查看条目"
+                          onClick={() => openMetadata(file.metadata_id as number)}
+                        >
+                          <ExternalLink size={13} />
+                        </IconButton>
+                      ) : null}
+                      <IconButton
+                        title={file.number ? '重新刮削此文件' : '缺少番号，无法刮削'}
+                        disabled={!file.number}
+                        onClick={() =>
+                          void act(
+                            '/api/scrape',
+                            { media_file_id: file.id, number: file.number },
+                            '刮削任务已入队',
+                          )
+                        }
+                      >
+                        <RefreshCw size={13} />
+                      </IconButton>
+                      <IconButton
+                        title="整理落盘"
+                        onClick={() =>
+                          void act('/api/organize', { media_file_id: file.id }, '整理任务已入队')
+                        }
+                      >
+                        <Scissors size={13} />
+                      </IconButton>
+                      <IconButton
+                        title="解除与条目的绑定"
+                        disabled={!file.metadata_id}
+                        onClick={() =>
+                          confirm.ask({
+                            title: `解除 ${file.number || '该文件'} 的绑定？`,
+                            description:
+                              '文件本身保留在磁盘，只是不再挂在任何条目下；重新扫描或手动刮削可再次绑定。',
+                            confirmLabel: '解除绑定',
+                            action: () =>
+                              act(`/api/media/${file.id}/detach`, {}, '已解除文件与条目的绑定'),
+                          })
+                        }
+                      >
+                        <Unlink size={13} />
+                      </IconButton>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -207,6 +315,8 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
           </Button>
         </div>
       </div>
+
+      {confirm.element}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   PageToolbar,
   SectionTitle,
 } from '../components/ui';
+import { useConfirm } from '../confirm';
 
 type Draft = {
   name: string;
@@ -43,6 +44,7 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
     enabled: true,
   });
   const [refresh, setRefresh] = useState(0);
+  const confirm = useConfirm();
 
   useEffect(() => {
     api<{ items: Schedule[] }>('/api/schedules')
@@ -146,16 +148,22 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
                     </IconButton>
                     <IconButton
                       title="删除"
-                      onClick={async () => {
-                        if (!window.confirm(`删除计划「${sc.name}」？`)) return;
-                        try {
-                          await api(`/api/schedules/${sc.id}`, { method: 'DELETE' });
-                          setRefresh((v) => v + 1);
-                          notify('计划任务已删除');
-                        } catch (err) {
-                          notify((err as Error).message);
-                        }
-                      }}
+                      onClick={() =>
+                        confirm.ask({
+                          title: `删除计划「${sc.name}」？`,
+                          description: '删除后不再按此 cron 投递任务；已入队的任务不受影响。',
+                          confirmLabel: '删除计划',
+                          action: async () => {
+                            try {
+                              await api(`/api/schedules/${sc.id}`, { method: 'DELETE' });
+                              setRefresh((v) => v + 1);
+                              notify('计划任务已删除');
+                            } catch (err) {
+                              notify((err as Error).message);
+                            }
+                          },
+                        })
+                      }
                     >
                       <Trash2 size={13} />
                     </IconButton>
@@ -270,7 +278,16 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
               </div>
             </div>
             <div className="sm:col-span-2">
-              <Field label="任务参数" hint="JSON 对象">
+              <Field
+                label="任务参数"
+                hint={
+                  draft.task_type === 'scan_library'
+                    ? 'JSON 对象；{"library_id":1} 只扫该库，{} 扫全部'
+                    : draft.task_type === 'feed_fetch'
+                      ? 'JSON 对象；{"feed_id":1} 只拉该源，{} 拉全部启用的源'
+                      : 'JSON 对象；cleanup 无需参数，留 {}'
+                }
+              >
                 <textarea
                   rows={4}
                   value={draft.payload}
@@ -297,6 +314,8 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
           </div>
         </Modal>
       )}
+
+      {confirm.element}
     </div>
   );
 }

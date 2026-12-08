@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Download, Pencil, Plus, RefreshCw, Rss, Trash2, Clock3, ExternalLink } from 'lucide-react';
+import {
+  Download,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Rss,
+  Trash2,
+  Clock3,
+  ExternalLink,
+  Search,
+} from 'lucide-react';
 import { api, shortTime, type Feed, type FeedItem } from '../api';
 import {
   Badge,
@@ -11,6 +21,7 @@ import {
   PageToolbar,
   type Tone,
 } from '../components/ui';
+import { useConfirm } from '../confirm';
 
 type Draft = {
   name: string;
@@ -49,6 +60,7 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
   const [items, setItems] = useState<{ feed: Feed; entries: FeedItem[] } | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [fetching, setFetching] = useState<number | null>(null);
+  const confirm = useConfirm();
 
   useEffect(() => {
     api<{ items: Feed[] }>('/api/feeds')
@@ -207,16 +219,23 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
                     </IconButton>
                     <IconButton
                       title="删除"
-                      onClick={async () => {
-                        if (!window.confirm(`删除订阅源「${feed.name}」？`)) return;
-                        try {
-                          await api(`/api/feeds/${feed.id}`, { method: 'DELETE' });
-                          setRefresh((v) => v + 1);
-                          notify('订阅源已删除');
-                        } catch (err) {
-                          notify((err as Error).message);
-                        }
-                      }}
+                      onClick={() =>
+                        confirm.ask({
+                          title: `删除订阅源「${feed.name}」？`,
+                          description:
+                            '会同时删除该源已发现的条目历史记录，之后重新添加该地址会当作全新源处理。',
+                          confirmLabel: '删除订阅',
+                          action: async () => {
+                            try {
+                              await api(`/api/feeds/${feed.id}`, { method: 'DELETE' });
+                              setRefresh((v) => v + 1);
+                              notify('订阅源已删除');
+                            } catch (err) {
+                              notify((err as Error).message);
+                            }
+                          },
+                        })
+                      }
                     >
                       <Trash2 size={13} />
                     </IconButton>
@@ -272,9 +291,10 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
                 />
               </Field>
             </div>
-            <Field label="检查间隔" hint="分钟">
+            <Field label="检查间隔" hint="分钟，到点由内置调度器自动拉取">
               <input
                 type="number"
+                min={1}
                 value={draft.interval_min}
                 onChange={(e) => setDraft({ ...draft, interval_min: Number(e.target.value) })}
                 className="w-full"
@@ -317,6 +337,7 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
                   <th>标题</th>
                   <th>时间</th>
                   <th>状态</th>
+                  <th className="w-20" />
                 </tr>
               </thead>
               <tbody>
@@ -330,6 +351,29 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
                         {entry.scraped ? '已入队' : '新发现'}
                       </Badge>
                     </td>
+                    <td>
+                      {entry.number ? (
+                        <Button
+                          size="sm"
+                          title={`刮削 ${entry.number}`}
+                          onClick={async () => {
+                            try {
+                              await api('/api/scrape', {
+                                method: 'POST',
+                                body: JSON.stringify({ number: entry.number }),
+                              });
+                              notify(`${entry.number} 已入队刮削`);
+                            } catch (err) {
+                              notify((err as Error).message);
+                            }
+                          }}
+                        >
+                          <Search size={12} /> 刮削
+                        </Button>
+                      ) : (
+                        <span className="text-[11px] text-ink-mute">无番号</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -341,6 +385,8 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
           <div className="mt-3 text-[11px] text-ink-mute">共 {items.entries.length} 条</div>
         </Modal>
       )}
+
+      {confirm.element}
     </div>
   );
 }

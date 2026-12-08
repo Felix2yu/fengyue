@@ -17,17 +17,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from 'lucide-react';
-import {
-  api,
-  imageUrl,
-  shortTime,
-  type Feed,
-  type Library as MediaLibrary,
-  type Metadata,
-  type Page,
-  type Schedule,
-  type TaskItem,
-} from '../api';
+import { api, imageUrl, shortTime, type Metadata, type Page, type TaskItem } from '../api';
 import type { Tab } from '../nav';
 import { Badge, Button, Empty, SectionTitle, Spinner, type Tone } from '../components/ui';
 
@@ -90,43 +80,31 @@ export default function OverviewPage({
 
   const load = useCallback(async () => {
     const results = await Promise.allSettled([
+      api<Stats>('/api/stats'),
       api<Page<Metadata>>('/api/metadata?limit=12&sort_by=updated_at&order=desc'),
-      api<Page<Metadata>>('/api/metadata?limit=1&favorite=true'),
-      api<Page<unknown>>('/api/media?limit=1'),
-      api<{ items: MediaLibrary[] }>('/api/libraries'),
-      api<{ items: Feed[] }>('/api/feeds'),
-      api<{ items: Schedule[] }>('/api/schedules'),
-      api<Page<TaskItem>>('/api/tasks?status=pending&limit=1'),
-      api<Page<TaskItem>>('/api/tasks?status=running&limit=1'),
-      api<Page<TaskItem>>('/api/tasks?status=failed&limit=1'),
       api<Page<TaskItem>>('/api/tasks?limit=6'),
       api<SystemInfo>('/api/system'),
     ]);
     const value = <T,>(index: number): T | null =>
       results[index].status === 'fulfilled' ? (results[index].value as T) : null;
-    const meta = value<Page<Metadata>>(0);
-    const favorites = value<Page<Metadata>>(1);
-    const media = value<Page<unknown>>(2);
-    const libraries = value<{ items: MediaLibrary[] }>(3);
-    const feeds = value<{ items: Feed[] }>(4);
-    const schedules = value<{ items: Schedule[] }>(5);
-    const pending = value<Page<TaskItem>>(6);
-    const running = value<Page<TaskItem>>(7);
-    const failed = value<Page<TaskItem>>(8);
-    const taskPage = value<Page<TaskItem>>(9);
-    const sys = value<SystemInfo>(10);
+    const stats = value<Stats>(0);
+    const meta = value<Page<Metadata>>(1);
+    const taskPage = value<Page<TaskItem>>(2);
+    const sys = value<SystemInfo>(3);
 
-    setStats({
-      metadata: meta?.total ?? 0,
-      favorites: favorites?.total ?? 0,
-      media: media?.total ?? 0,
-      libraries: libraries?.items.length ?? 0,
-      feeds: feeds?.items.length ?? 0,
-      schedules: schedules?.items.length ?? 0,
-      pending: pending?.total ?? 0,
-      running: running?.total ?? 0,
-      failed: failed?.total ?? 0,
-    });
+    if (stats) {
+      setStats({
+        metadata: stats.metadata,
+        favorites: stats.favorites,
+        media: stats.media,
+        libraries: stats.libraries,
+        feeds: stats.feeds,
+        schedules: stats.schedules,
+        pending: stats.pending,
+        running: stats.running,
+        failed: stats.failed,
+      });
+    }
     if (meta) setRecent(meta.items);
     if (taskPage) setTasks(taskPage.items);
     if (sys) setSystem(sys);
@@ -136,12 +114,25 @@ export default function OverviewPage({
 
   useEffect(() => {
     const initial = setTimeout(() => void load(), 0);
-    const timer = setInterval(() => void load(), 10000);
+    // 页面不可见时不轮询：切到后台仍每 10 秒打一轮接口毫无收益。
+    const timer = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 10000);
     return () => {
       clearTimeout(initial);
       clearInterval(timer);
     };
   }, [load]);
+
+  const taskSummary = (task: TaskItem): string => {
+    const payload = task.payload ?? {};
+    const number = payload.number;
+    if (typeof number === 'string' && number) return number;
+    if (payload.media_file_id) return `文件 #${String(payload.media_file_id)}`;
+    if (payload.library_id) return `媒体库 #${String(payload.library_id)}`;
+    if (payload.feed_id) return `订阅 #${String(payload.feed_id)}`;
+    return '—';
+  };
 
   const scrape = async () => {
     const number = scrapeNumber.trim();
@@ -517,7 +508,7 @@ export default function OverviewPage({
                   {taskLabels[task.type] ?? task.type}
                 </span>
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-mute">
-                  {JSON.stringify(task.payload ?? {})}
+                  {taskSummary(task)}
                 </span>
                 <span className="hidden shrink-0 text-[11px] text-ink-mute sm:block">
                   {shortTime(task.created_at)}

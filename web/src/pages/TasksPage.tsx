@@ -19,6 +19,7 @@ import {
   PageToolbar,
   type Tone,
 } from '../components/ui';
+import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
 
 const statusTone: Record<string, Tone> = {
@@ -48,6 +49,17 @@ const typeLabel: Record<string, string> = {
 
 const taskTone = (status: string): Tone => statusTone[status] ?? 'slate';
 
+// 任务参数里最有辨识度的一两个字段，代替整段 JSON 挤在表格里。
+const taskSummary = (task: TaskItem): string => {
+  const payload = task.payload ?? {};
+  const number = payload.number;
+  if (typeof number === 'string' && number) return number;
+  if (payload.media_file_id) return `文件 #${String(payload.media_file_id)}`;
+  if (payload.library_id) return `媒体库 #${String(payload.library_id)}`;
+  if (payload.feed_id) return `订阅 #${String(payload.feed_id)}`;
+  return '—';
+};
+
 export default function TasksPage({ notify }: { notify: (text: string) => void }) {
   const [params, setParams] = useUrlParams();
   const status = params.get('status') ?? '';
@@ -63,6 +75,7 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
   const [detail, setDetail] = useState<TaskItem | null>(null);
   const [logs, setLogs] = useState<TaskLog[]>([]);
   const [refresh, setRefresh] = useState(0);
+  const confirm = useConfirm();
   const limit = 50;
 
   useEffect(() => {
@@ -75,7 +88,10 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
         .catch((err: Error) => notify(err.message));
     };
     load();
-    const timer = setInterval(load, 3000);
+    // 页面在后台时不轮询，避免长时间停留在其它标签页仍持续拉全表。
+    const timer = setInterval(() => {
+      if (!document.hidden) load();
+    }, 3000);
     return () => clearInterval(timer);
   }, [status, type, offset, refresh, notify]);
 
@@ -109,13 +125,20 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
 
   const batch = async (action: string, message: string) => {
     try {
-      const res = await api<{ affected: number }>('/api/tasks/batch', {
+      const res = await api<{ affected: number; skipped: number }>('/api/tasks/batch', {
         method: 'POST',
         body: JSON.stringify({ task_ids: [...selected], action }),
       });
       setSelected(new Set());
       setRefresh((v) => v + 1);
-      notify(`${message}：${res.affected} 条`);
+      // 只有排队中的任务能取消、只有已结束的任务能删除，被跳过的要说清原因。
+      notify(
+        res.skipped > 0
+          ? `${message} ${res.affected} 条；${res.skipped} 条状态不满足（${
+              action === 'cancel' ? '仅排队中的任务可取消' : '仅已结束的任务可删除'
+            }）`
+          : `${message}：${res.affected} 条`,
+      );
     } catch (err) {
       notify((err as Error).message);
     }
@@ -190,7 +213,15 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
           <Button
             variant="danger"
             disabled={selected.size === 0}
-            onClick={() => void batch('delete', '已删除')}
+            onClick={() =>
+              confirm.ask({
+                title: `删除 ${selected.size} 条任务记录？`,
+                description:
+                  '只删除已结束（成功 / 失败 / 已取消）的任务与其日志，排队中或运行中的任务不会被删除。',
+                confirmLabel: '删除记录',
+                action: () => batch('delete', '已删除'),
+              })
+            }
           >
             <Trash2 size={13} /> 删除
           </Button>
@@ -272,7 +303,7 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
                     </Badge>
                   </td>
                   <td className="max-w-xs truncate font-mono text-[11px] text-ink-mute">
-                    {JSON.stringify(task.payload ?? {})}
+                    {taskSummary(task)}
                   </td>
                   <td className="text-[12px] text-ink-mute tabular-nums">{task.attempts}</td>
                   <td className="text-[12px] text-ink-mute">{shortTime(task.created_at)}</td>
@@ -382,6 +413,8 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
           </Field>
         </Drawer>
       )}
+
+      {confirm.element}
     </div>
   );
 }
