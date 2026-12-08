@@ -65,7 +65,7 @@ export default function App() {
           .then(() => setReady(true))
           .catch((err: Error) => {
             if (err instanceof ApiError && err.status === 401) setNeedsLogin(true);
-            else setReady(true);
+            setReady(true);
           });
       })
       .catch(() => setReady(true));
@@ -85,9 +85,7 @@ export default function App() {
 
   if (!ready) {
     return (
-      <div className="flex h-full items-center justify-center text-slate-500">
-        正在连接风月…
-      </div>
+      <div className="flex h-full items-center justify-center text-slate-500">正在连接风月…</div>
     );
   }
 

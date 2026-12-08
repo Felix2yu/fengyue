@@ -174,7 +174,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) isExempt(r *http.Request) bool {
-	if r.URL.Path == "/api/health" || r.URL.Path == "/api/agent-guide" {
+	if r.URL.Path == "/api/health" || r.URL.Path == "/api/agent-guide" || r.URL.Path == "/api/auth/status" {
 		return true
 	}
 	if r.URL.Path == "/api/auth/login" && r.Method == http.MethodPost {

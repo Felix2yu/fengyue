@@ -95,8 +95,19 @@ func TestTokenAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := s.Handler()
-	req := httptest.NewRequest(http.MethodGet, "/api/libraries", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
 	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("auth status = %d", w.Code)
+	}
+	var status map[string]bool
+	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || !status["auth_enabled"] {
+		t.Fatalf("auth status body = %s", w.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/libraries", nil)
+	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthorized = %d", w.Code)
