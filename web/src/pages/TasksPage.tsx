@@ -1,19 +1,51 @@
 import { useEffect, useState } from 'react';
-import { CirclePause, CirclePlay, RefreshCw, RotateCcw, Trash2, XCircle } from 'lucide-react';
+import {
+  Activity,
+  CirclePause,
+  CirclePlay,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 import { api, query, shortTime, type Page, type TaskItem, type TaskLog } from '../api';
-import { Badge, Button, Drawer, Empty, Field } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Drawer,
+  Empty,
+  Field,
+  IconButton,
+  PageToolbar,
+  type Tone,
+} from '../components/ui';
 
-const statusTone = {
+const statusTone: Record<string, Tone> = {
   pending: 'slate',
   running: 'blue',
   success: 'green',
   failed: 'rose',
   canceled: 'amber',
-} as const;
+};
 
-function taskTone(status: string): 'slate' | 'blue' | 'green' | 'rose' | 'amber' {
-  return status in statusTone ? statusTone[status as keyof typeof statusTone] : 'slate';
-}
+const statusLabel: Record<string, string> = {
+  pending: '排队中',
+  running: '运行中',
+  success: '成功',
+  failed: '失败',
+  canceled: '已取消',
+};
+
+const typeLabel: Record<string, string> = {
+  scan_library: '扫描媒体库',
+  scrape: '刮削',
+  rescrape: '重新刮削',
+  organize: '整理落盘',
+  feed_fetch: '订阅拉取',
+  cleanup: '资源清理',
+};
+
+const taskTone = (status: string): Tone => statusTone[status] ?? 'slate';
 
 export default function TasksPage({ notify }: { notify: (text: string) => void }) {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
@@ -36,17 +68,20 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
           setTotal(res.total);
         })
         .catch((err: Error) => notify(err.message));
-      api<{ paused: boolean }>('/api/tasks/worker', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      })
-        .then((res) => setPaused(res.paused))
-        .catch(() => undefined);
     };
     load();
     const timer = setInterval(load, 3000);
     return () => clearInterval(timer);
   }, [status, type, offset, refresh, notify]);
+
+  useEffect(() => {
+    api<{ paused: boolean }>('/api/tasks/worker', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+      .then((res) => setPaused(res.paused))
+      .catch(() => undefined);
+  }, [refresh]);
 
   const detailId = detail?.id ?? null;
   useEffect(() => {
@@ -88,16 +123,26 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
     setSelected(next);
   };
 
+  const allSelected = tasks.length > 0 && tasks.every((task) => selected.has(task.id));
+  const page = Math.floor(offset / limit) + 1;
+  const pages = Math.max(1, Math.ceil(total / limit));
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="panel flex items-center gap-2 px-2 py-2">
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageToolbar>
+        <span className="flex items-center gap-2 rounded-lg border border-line bg-tint px-2.5 py-1.5 text-[11px] text-ink-mute">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${paused ? 'bg-amber-400' : 'animate-pulse bg-emerald-400'}`}
+          />
+          {paused ? 'Worker 已暂停' : '实时刷新中'}
+        </span>
         <select
           value={status}
           onChange={(e) => {
             setStatus(e.target.value);
             setOffset(0);
           }}
-          className="w-28"
+          className="w-full sm:w-32"
         >
           <option value="">全部状态</option>
           <option value="pending">排队中</option>
@@ -112,7 +157,7 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
             setType(e.target.value);
             setOffset(0);
           }}
-          className="w-36"
+          className="w-full sm:w-40"
         >
           <option value="">全部类型</option>
           <option value="scan_library">扫描媒体库</option>
@@ -122,8 +167,15 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
           <option value="feed_fetch">订阅拉取</option>
           <option value="cleanup">资源清理</option>
         </select>
-        <span className="text-[11px] text-slate-500">共 {total} 条 · 每 3 秒刷新</span>
-        <div className="ml-auto flex gap-1">
+        <span className="text-[12px] text-ink-mute">
+          共 <span className="text-ink-soft">{total}</span> 条
+        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {selected.size > 0 && (
+            <Badge tone="blue" dot>
+              已选 {selected.size}
+            </Badge>
+          )}
           <Button disabled={selected.size === 0} onClick={() => void batch('cancel', '已取消')}>
             <XCircle size={13} /> 取消
           </Button>
@@ -154,127 +206,175 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
             {paused ? <CirclePlay size={13} /> : <CirclePause size={13} />}
             {paused ? '恢复' : '暂停'}
           </Button>
-          <Button onClick={() => setRefresh((v) => v + 1)}>
-            <RefreshCw size={13} />
-          </Button>
+          <IconButton title="刷新" onClick={() => setRefresh((v) => v + 1)}>
+            <RefreshCw size={14} />
+          </IconButton>
         </div>
-      </div>
-      <div className="panel min-h-0 flex-1 overflow-auto">
+      </PageToolbar>
+
+      <div className="panel min-h-0 max-h-full overflow-auto">
         {tasks.length === 0 ? (
-          <Empty text="没有匹配的任务" />
+          <Empty text="没有匹配的任务" icon={<Activity size={20} />} />
         ) : (
-          <table className="w-full border-collapse text-xs">
-            <thead className="sticky top-0 bg-[#141b2a] text-left text-[11px] text-slate-400">
+          <table className="table-base">
+            <thead>
               <tr>
-                <th className="w-8 px-2 py-1.5" />
-                <th className="px-2 py-1.5 font-medium">ID</th>
-                <th className="px-2 py-1.5 font-medium">类型</th>
-                <th className="px-2 py-1.5 font-medium">状态</th>
-                <th className="px-2 py-1.5 font-medium">参数</th>
-                <th className="px-2 py-1.5 font-medium">尝试</th>
-                <th className="px-2 py-1.5 font-medium">创建</th>
-                <th className="px-2 py-1.5 font-medium">完成</th>
+                <th className="w-10">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={() => {
+                      if (allSelected) setSelected(new Set());
+                      else setSelected(new Set(tasks.map((task) => task.id)));
+                    }}
+                    aria-label="全选"
+                  />
+                </th>
+                <th>ID</th>
+                <th>类型</th>
+                <th>状态</th>
+                <th>参数</th>
+                <th>尝试</th>
+                <th>创建</th>
+                <th>完成</th>
               </tr>
             </thead>
             <tbody>
               {tasks.map((task) => (
                 <tr
                   key={task.id}
-                  className="cursor-pointer border-t border-slate-800/70 hover:bg-slate-800/40"
+                  className={`cursor-pointer ${selected.has(task.id) ? 'bg-indigo-500/[0.06]' : ''}`}
                   onClick={() => setDetail(task)}
                 >
-                  <td className="px-2 py-1.5" onClick={(e) => e.stopPropagation()}>
+                  <td onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
                       checked={selected.has(task.id)}
                       onChange={() => toggle(task.id)}
-                      className="accent-blue-600"
+                      aria-label={`选择任务 ${task.id}`}
                     />
                   </td>
-                  <td className="px-2 py-1.5 font-mono text-slate-400">#{task.id}</td>
-                  <td className="px-2 py-1.5">{task.type}</td>
-                  <td className="px-2 py-1.5">
-                    <Badge tone={taskTone(task.status)}>{task.status}</Badge>
+                  <td className="font-mono text-[12px] text-ink-mute">#{task.id}</td>
+                  <td>
+                    <span className="text-[12.5px] text-ink-soft">
+                      {typeLabel[task.type] ?? task.type}
+                    </span>
+                    <span className="ml-1.5 font-mono text-[10px] text-ink-mute">{task.type}</span>
                   </td>
-                  <td className="max-w-xs truncate px-2 py-1.5 font-mono text-[11px] text-slate-500">
+                  <td>
+                    <Badge tone={taskTone(task.status)} dot>
+                      {statusLabel[task.status] ?? task.status}
+                    </Badge>
+                  </td>
+                  <td className="max-w-xs truncate font-mono text-[11px] text-ink-mute">
                     {JSON.stringify(task.payload ?? {})}
                   </td>
-                  <td className="px-2 py-1.5 text-slate-500">{task.attempts}</td>
-                  <td className="px-2 py-1.5 text-slate-500">{shortTime(task.created_at)}</td>
-                  <td className="px-2 py-1.5 text-slate-500">{shortTime(task.finished_at)}</td>
+                  <td className="text-[12px] text-ink-mute tabular-nums">{task.attempts}</td>
+                  <td className="text-[12px] text-ink-mute">{shortTime(task.created_at)}</td>
+                  <td className="text-[12px] text-ink-mute">{shortTime(task.finished_at)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </div>
-      <div className="flex items-center gap-2 text-[11px] text-slate-500">
-        <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>
-          上一页
-        </Button>
-        <Button disabled={offset + limit >= total} onClick={() => setOffset(offset + limit)}>
-          下一页
-        </Button>
+
+      <div className="flex shrink-0 items-center gap-3 text-[12px] text-ink-mute">
+        <span>
+          第 {page} / {pages} 页 · 每页 {limit} 条
+        </span>
+        <div className="ml-auto flex gap-1.5">
+          <Button
+            size="sm"
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(0, offset - limit))}
+          >
+            上一页
+          </Button>
+          <Button
+            size="sm"
+            disabled={offset + limit >= total}
+            onClick={() => setOffset(offset + limit)}
+          >
+            下一页
+          </Button>
+        </div>
       </div>
 
       {detail && (
         <Drawer
-          title={`任务 #${detail.id} · ${detail.type}`}
+          title={`任务 #${detail.id} · ${typeLabel[detail.type] ?? detail.type}`}
           onClose={() => {
             setDetail(null);
             setLogs([]);
           }}
         >
-          <div className="mb-3 grid grid-cols-2 gap-2 text-xs">
-            <Field label="状态">
-              <div>
-                <Badge tone={taskTone(detail.status)}>{detail.status}</Badge>
+          <div className="mb-4 grid grid-cols-2 gap-3 rounded-xl border border-line bg-tint p-4 text-[12px] sm:grid-cols-4">
+            <div>
+              <div className="text-[10px] tracking-wide text-ink-mute uppercase">状态</div>
+              <div className="mt-1.5">
+                <Badge tone={taskTone(detail.status)} dot>
+                  {statusLabel[detail.status] ?? detail.status}
+                </Badge>
               </div>
-            </Field>
-            <Field label="尝试次数">
-              <div className="py-1">{detail.attempts}</div>
-            </Field>
-            <Field label="创建时间">
-              <div className="py-1">{shortTime(detail.created_at)}</div>
-            </Field>
-            <Field label="完成时间">
-              <div className="py-1">{shortTime(detail.finished_at)}</div>
-            </Field>
+            </div>
+            <div>
+              <div className="text-[10px] tracking-wide text-ink-mute uppercase">尝试次数</div>
+              <div className="mt-1.5 text-ink-soft tabular-nums">{detail.attempts}</div>
+            </div>
+            <div>
+              <div className="text-[10px] tracking-wide text-ink-mute uppercase">创建时间</div>
+              <div className="mt-1.5 text-ink-soft">{shortTime(detail.created_at)}</div>
+            </div>
+            <div>
+              <div className="text-[10px] tracking-wide text-ink-mute uppercase">完成时间</div>
+              <div className="mt-1.5 text-ink-soft">{shortTime(detail.finished_at)}</div>
+            </div>
           </div>
-          <Field label="参数">
-            <pre className="overflow-x-auto rounded bg-slate-950/70 p-2 text-[11px] text-slate-400">
-              {JSON.stringify(detail.payload ?? {}, null, 2)}
-            </pre>
-          </Field>
+
           {detail.error && (
-            <div className="mt-3 rounded border border-rose-900/60 bg-rose-950/30 p-2 text-xs text-rose-300">
+            <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/[0.07] px-4 py-3 text-[12px] leading-5 text-rose-ink">
               {detail.error}
             </div>
           )}
-          <div className="mt-3">
+
+          <div className="mb-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <Field label="参数">
+              <pre className="code-block max-h-56 overflow-auto">
+                {JSON.stringify(detail.payload ?? {}, null, 2)}
+              </pre>
+            </Field>
             <Field label="结果">
-              <pre className="overflow-x-auto rounded bg-slate-950/70 p-2 text-[11px] text-slate-400">
+              <pre className="code-block max-h-56 overflow-auto">
                 {JSON.stringify(detail.result ?? {}, null, 2)}
               </pre>
             </Field>
           </div>
-          <div className="mt-3">
-            <div className="mb-1 text-[11px] text-slate-400">任务日志（倒序）</div>
-            <div className="rounded border border-slate-800 bg-slate-950/60 p-2 font-mono text-[11px] leading-5">
+
+          <Field label="任务日志" hint="最新在前">
+            <div className="code-block max-h-[46vh] min-h-40 overflow-auto">
               {logs.length === 0 ? (
-                <span className="text-slate-600">暂无日志</span>
+                <span className="text-ink-mute">暂无日志</span>
               ) : (
                 logs.map((log) => (
-                  <div key={log.id} className="flex gap-2">
-                    <span className="text-slate-600">{shortTime(log.at)}</span>
-                    <span className={log.level === 'error' ? 'text-rose-400' : 'text-slate-300'}>
+                  <div key={log.id} className="flex gap-2.5 py-0.5">
+                    <span className="shrink-0 text-ink-mute/70">{shortTime(log.at)}</span>
+                    <span
+                      className={
+                        log.level === 'error'
+                          ? 'text-rose-ink'
+                          : log.level === 'warn'
+                            ? 'text-amber-ink'
+                            : 'text-ink-soft'
+                      }
+                    >
                       {log.text}
                     </span>
                   </div>
                 ))
               )}
             </div>
-          </div>
+          </Field>
         </Drawer>
       )}
     </div>

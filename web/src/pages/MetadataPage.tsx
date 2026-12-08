@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
-  ArrowDownUp,
-  Film,
+  ArrowDown,
+  ArrowUp,
+  Clapperboard,
   Heart,
   LayoutGrid,
   List,
+  Lock,
+  LockOpen,
   RefreshCw,
   Save,
   Scissors,
-  Search,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -22,7 +24,18 @@ import {
   type Metadata,
   type Page,
 } from '../api';
-import { Badge, Button, Drawer, Empty, Field, SectionTitle } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Drawer,
+  Empty,
+  Field,
+  IconButton,
+  PageToolbar,
+  SearchField,
+  SectionTitle,
+  type Tone,
+} from '../components/ui';
 
 interface Detail {
   item: Metadata;
@@ -48,6 +61,22 @@ const editableFields = [
   'score',
 ] as const;
 
+const fieldLabels: Record<string, string> = {
+  title: '标题',
+  release_date: '发行日期',
+  studio: '制作商',
+  publisher: '发行商',
+  series: '系列',
+  director: '导演',
+  actors: '演员',
+  tags: '标签',
+  plot: '简介',
+  poster_url: '海报地址',
+  thumb_url: '缩略图地址',
+  fanart: '剧照地址',
+  score: '评分',
+};
+
 type EditableField = (typeof editableFields)[number];
 
 function fieldValue(item: Metadata, field: EditableField): string {
@@ -63,12 +92,19 @@ function fieldValue(item: Metadata, field: EditableField): string {
   }
 }
 
-function contentTypeTone(type: string): 'blue' | 'green' | 'rose' | 'slate' {
+function contentTypeTone(type: string): Tone {
   if (type === 'uncensored') return 'rose';
   if (type === 'censored') return 'blue';
   if (type === 'chinese') return 'green';
   return 'slate';
 }
+
+const contentTypeLabel: Record<string, string> = {
+  censored: '有码',
+  uncensored: '无码',
+  chinese: '国产',
+  unknown: '未知',
+};
 
 export default function MetadataPage({ notify }: { notify: (text: string) => void }) {
   const [items, setItems] = useState<Metadata[]>([]);
@@ -190,21 +226,23 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
     }
   };
 
+  const page = Math.floor(offset / limit) + 1;
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const isFavorite = detail?.user_tags.some((t) => t.name === detail.favorite_name) ?? false;
+  const score = detail ? Object.entries(detail.item.scores ?? {}) : [];
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="panel flex flex-wrap items-center gap-2 px-2 py-2">
-        <div className="relative">
-          <Search size={13} className="absolute top-2 left-2 text-slate-500" />
-          <input
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setOffset(0);
-            }}
-            placeholder="搜索番号 / 标题 / 演员"
-            className="w-56 pl-7"
-          />
-        </div>
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageToolbar>
+        <SearchField
+          value={search}
+          onChange={(value) => {
+            setSearch(value);
+            setOffset(0);
+          }}
+          placeholder="搜索番号 / 标题 / 演员"
+          className="min-w-[180px] flex-1 md:max-w-xs"
+        />
         <input
           value={number}
           onChange={(e) => {
@@ -212,7 +250,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             setOffset(0);
           }}
           placeholder="精确番号"
-          className="w-28"
+          className="w-full sm:w-28"
         />
         <input
           value={actor}
@@ -221,7 +259,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             setOffset(0);
           }}
           placeholder="演员"
-          className="w-24"
+          className="w-full sm:w-24"
         />
         <select
           value={contentType}
@@ -229,7 +267,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             setContentType(e.target.value);
             setOffset(0);
           }}
-          className="w-28"
+          className="w-full sm:w-28"
         >
           <option value="">全部类型</option>
           <option value="censored">有码</option>
@@ -243,111 +281,146 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             setFavorite(e.target.value);
             setOffset(0);
           }}
-          className="w-24"
+          className="w-full sm:w-28"
         >
           <option value="">全部收藏</option>
           <option value="true">已收藏</option>
           <option value="false">未收藏</option>
         </select>
-        <div className="ml-auto flex items-center gap-1">
-          <ArrowDownUp size={13} className="text-slate-500" />
-          <select value={sort} onChange={(e) => setSort(e.target.value)} className="w-28">
+
+        <div className="ml-auto flex items-center gap-1.5">
+          <select value={sort} onChange={(e) => setSort(e.target.value)} className="w-full sm:w-28">
             <option value="updated_at">更新时间</option>
             <option value="release_date">发行日期</option>
             <option value="number">番号</option>
             <option value="title">标题</option>
           </select>
-          <button
-            className="rounded border border-slate-700 px-1.5 py-1 text-xs text-slate-400 hover:text-slate-100"
-            onClick={() => setOrder(order === 'desc' ? 'asc' : 'desc')}
+          <IconButton
             title="切换排序方向"
+            onClick={() => setOrder(order === 'desc' ? 'asc' : 'desc')}
           >
-            {order === 'desc' ? '↓' : '↑'}
-          </button>
-          <button
-            className="rounded border border-slate-700 p-1.5 text-slate-400 hover:text-slate-100"
-            onClick={() => setGrid(!grid)}
-            title={grid ? '列表视图' : '海报视图'}
-          >
-            {grid ? <List size={14} /> : <LayoutGrid size={14} />}
-          </button>
-          <button
-            className="rounded border border-slate-700 p-1.5 text-slate-400 hover:text-slate-100"
-            onClick={reload}
-            title="刷新"
-          >
+            {order === 'desc' ? <ArrowDown size={14} /> : <ArrowUp size={14} />}
+          </IconButton>
+          <div className="flex items-center rounded-[10px] border border-line bg-tint p-0.5">
+            <button
+              onClick={() => setGrid(true)}
+              title="海报视图"
+              className={`rounded-lg p-1.5 transition-colors ${
+                grid ? 'bg-tint-active text-ink' : 'text-ink-mute hover:text-ink'
+              }`}
+            >
+              <LayoutGrid size={14} />
+            </button>
+            <button
+              onClick={() => setGrid(false)}
+              title="列表视图"
+              className={`rounded-lg p-1.5 transition-colors ${
+                !grid ? 'bg-tint-active text-ink' : 'text-ink-mute hover:text-ink'
+              }`}
+            >
+              <List size={14} />
+            </button>
+          </div>
+          <IconButton title="刷新" onClick={reload}>
             <RefreshCw size={14} />
-          </button>
+          </IconButton>
         </div>
-      </div>
+      </PageToolbar>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {items.length === 0 ? (
-          <Empty text="没有匹配的条目" />
+          <Empty text="没有匹配的条目" icon={<Clapperboard size={18} />} />
         ) : grid ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2">
-            {items.map((item) => (
-              <button
-                key={item.id}
-                onClick={() => setSelected(item.id)}
-                className="panel group overflow-hidden text-left transition-colors hover:border-blue-700/70"
-              >
-                <div className="poster-fallback relative aspect-[3/4] w-full overflow-hidden">
-                  {item.thumb_url || item.poster_url ? (
-                    <img
-                      src={imageUrl(item.thumb_url || item.poster_url)}
-                      alt=""
-                      loading="lazy"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full items-center justify-center text-slate-700">
-                      <Film size={28} />
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-7">
+            {items.map((item) => {
+              const topScore = Object.values(item.scores ?? {})[0];
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setSelected(item.id)}
+                  className="group overflow-hidden rounded-2xl border border-line/70 bg-tint text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-400/40 hover:shadow-[0_18px_40px_-24px_rgb(0_0_0/0.9)]"
+                >
+                  <div className="poster-fallback relative aspect-[3/4] w-full overflow-hidden">
+                    <div className="flex h-full items-center justify-center text-ink-mute/65">
+                      <Clapperboard size={30} />
                     </div>
-                  )}
-                  <div className="absolute top-1 left-1 flex gap-1">
-                    <Badge tone={contentTypeTone(item.content_type)}>{item.content_type}</Badge>
-                    {item.locked_fields.length > 0 && <Badge tone="amber">锁</Badge>}
+                    {(item.thumb_url || item.poster_url) && (
+                      <img
+                        src={imageUrl(item.thumb_url || item.poster_url)}
+                        alt=""
+                        loading="lazy"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                        className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                      />
+                    )}
+                    <div className="absolute inset-x-0 bottom-0 h-20 poster-shade" />
+                    <div className="absolute top-2 left-2 flex flex-wrap gap-1">
+                      <Badge tone={contentTypeTone(item.content_type)}>
+                        {contentTypeLabel[item.content_type] ?? item.content_type}
+                      </Badge>
+                      {item.locked_fields.length > 0 && (
+                        <Badge tone="amber">
+                          <Lock size={9} /> {item.locked_fields.length}
+                        </Badge>
+                      )}
+                    </div>
+                    {topScore !== undefined && (
+                      <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/50 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 backdrop-blur-sm">
+                        <Star size={9} className="fill-current" /> {String(topScore)}
+                      </span>
+                    )}
+                    <div className="absolute bottom-2 left-2.5 flex items-center gap-2">
+                      <span className="font-mono text-[12px] font-medium text-indigo-200">
+                        {item.number}
+                      </span>
+                      {item.release_date && (
+                        <span className="text-[10px] text-white/75">{item.release_date}</span>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <div className="px-2 py-1.5">
-                  <div className="truncate font-mono text-[11px] text-blue-300">{item.number}</div>
-                  <div className="truncate text-xs text-slate-300" title={item.title}>
-                    {item.title || '未刮削'}
+                  <div className="p-2.5">
+                    <div
+                      className="line-clamp-2 min-h-[2.6em] text-[12px] leading-[1.3] text-ink-soft"
+                      title={item.title}
+                    >
+                      {item.title || '未刮削'}
+                    </div>
+                    <div className="mt-1.5 truncate text-[10.5px] text-ink-mute">
+                      {item.studio || '—'}
+                    </div>
                   </div>
-                  <div className="mt-0.5 truncate text-[10px] text-slate-500">
-                    {item.release_date || '-'} · {item.studio || '-'}
-                  </div>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         ) : (
           <div className="panel overflow-hidden">
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 bg-[#141b2a] text-left text-[11px] text-slate-400">
+            <table className="table-base">
+              <thead>
                 <tr>
-                  <th className="px-2 py-1.5 font-medium">番号</th>
-                  <th className="px-2 py-1.5 font-medium">标题</th>
-                  <th className="px-2 py-1.5 font-medium">类型</th>
-                  <th className="px-2 py-1.5 font-medium">发行</th>
-                  <th className="px-2 py-1.5 font-medium">制作商</th>
-                  <th className="px-2 py-1.5 font-medium">更新</th>
+                  <th>番号</th>
+                  <th>标题</th>
+                  <th>类型</th>
+                  <th>发行</th>
+                  <th>制作商</th>
+                  <th>更新</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((item) => (
-                  <tr
-                    key={item.id}
-                    onClick={() => setSelected(item.id)}
-                    className="cursor-pointer border-t border-slate-800/70 hover:bg-slate-800/40"
-                  >
-                    <td className="px-2 py-1.5 font-mono text-blue-300">{item.number}</td>
-                    <td className="max-w-md truncate px-2 py-1.5">{item.title || '-'}</td>
-                    <td className="px-2 py-1.5">{item.content_type}</td>
-                    <td className="px-2 py-1.5 text-slate-400">{item.release_date || '-'}</td>
-                    <td className="px-2 py-1.5 text-slate-400">{item.studio || '-'}</td>
-                    <td className="px-2 py-1.5 text-slate-500">{shortTime(item.updated_at)}</td>
+                  <tr key={item.id} onClick={() => setSelected(item.id)} className="cursor-pointer">
+                    <td className="font-mono text-[12px] text-accent-ink">{item.number}</td>
+                    <td className="max-w-md truncate text-ink-soft">{item.title || '—'}</td>
+                    <td>
+                      <Badge tone={contentTypeTone(item.content_type)}>
+                        {contentTypeLabel[item.content_type] ?? item.content_type}
+                      </Badge>
+                    </td>
+                    <td className="text-ink-mute">{item.release_date || '—'}</td>
+                    <td className="text-ink-mute">{item.studio || '—'}</td>
+                    <td className="text-ink-mute">{shortTime(item.updated_at)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -356,16 +429,23 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
         )}
       </div>
 
-      <div className="flex items-center gap-2 text-[11px] text-slate-500">
-        <span>共 {total} 条</span>
-        <div className="ml-auto flex items-center gap-1">
-          <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>
+      <div className="flex shrink-0 items-center gap-3 text-[12px] text-ink-mute">
+        <span>
+          共 {total} 条 · 第 {page} / {pages} 页
+        </span>
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button
+            size="sm"
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(0, offset - limit))}
+          >
             上一页
           </Button>
-          <span className="px-1">
-            {Math.floor(offset / limit) + 1} / {Math.max(1, Math.ceil(total / limit))}
-          </span>
-          <Button disabled={offset + limit >= total} onClick={() => setOffset(offset + limit)}>
+          <Button
+            size="sm"
+            disabled={offset + limit >= total}
+            onClick={() => setOffset(offset + limit)}
+          >
             下一页
           </Button>
         </div>
@@ -409,246 +489,296 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             </>
           }
         >
-          <div className="flex flex-wrap items-center gap-1.5 pb-3">
-            <Badge tone={contentTypeTone(detail.item.content_type)}>
-              {detail.item.content_type}
-            </Badge>
-            {detail.item.locked_fields.length > 0 && (
-              <Badge tone="amber">锁定 {detail.item.locked_fields.length} 项</Badge>
-            )}
-            {Object.entries(detail.item.scores ?? {}).map(([site, score]) => (
-              <Badge key={site} tone="violet">
-                {site} {String(score)}
-              </Badge>
-            ))}
-            <div className="ml-auto flex gap-1">
-              {detail.user_tags.map((tag) => (
-                <button
-                  key={tag.id}
-                  className="flex items-center gap-1 rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-rose-700"
-                  onClick={() =>
+          <div className="flex gap-4 pb-5">
+            <div className="poster-fallback relative aspect-[3/4] w-28 shrink-0 overflow-hidden rounded-xl border border-line/70 sm:w-36">
+              <div className="flex h-full items-center justify-center text-ink-mute/65">
+                <Clapperboard size={26} />
+              </div>
+              {(detail.item.poster_url || detail.item.thumb_url) && (
+                <img
+                  src={imageUrl(detail.item.poster_url || detail.item.thumb_url)}
+                  alt=""
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+              )}
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge tone={contentTypeTone(detail.item.content_type)}>
+                  {contentTypeLabel[detail.item.content_type] ?? detail.item.content_type}
+                </Badge>
+                {detail.item.locked_fields.length > 0 && (
+                  <Badge tone="amber">
+                    <Lock size={9} /> 锁定 {detail.item.locked_fields.length} 项
+                  </Badge>
+                )}
+                {score.map(([site, value]) => (
+                  <Badge key={site} tone="violet">
+                    {site} {String(value)}
+                  </Badge>
+                ))}
+              </div>
+              <h3 className="mt-3 text-[17px] leading-6 font-semibold text-ink">
+                {detail.item.title || '未刮削'}
+              </h3>
+              <div className="mt-1 font-mono text-[12px] text-accent-ink">{detail.item.number}</div>
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-mute">
+                <span>发行 {detail.item.release_date || '—'}</span>
+                <span>制作 {detail.item.studio || '—'}</span>
+                <span>系列 {detail.item.series || '—'}</span>
+              </div>
+              <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4">
+                {detail.user_tags.map((tag) => (
+                  <button
+                    key={tag.id}
+                    className="group flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-[11px] text-ink-soft transition-colors hover:border-rose-500/40 hover:text-rose-ink"
+                    onClick={() =>
+                      enqueue(
+                        `/api/metadata/${detail.item.id}/tags`,
+                        { tag: tag.name, action: 'detach' },
+                        '已移除标签',
+                      )
+                    }
+                    title="点击移除标签"
+                  >
+                    {tag.name}
+                    <span className="text-ink-mute group-hover:text-rose-ink">×</span>
+                  </button>
+                ))}
+                <input
+                  value={newTag}
+                  onChange={(e) => setNewTag(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || !newTag.trim()) return;
                     enqueue(
                       `/api/metadata/${detail.item.id}/tags`,
-                      { tag: tag.name, action: 'detach' },
-                      '已移除标签',
+                      { tag: newTag.trim(), action: 'attach' },
+                      '已添加标签',
+                    );
+                    setNewTag('');
+                  }}
+                  placeholder="+ 标签"
+                  className="w-24 px-2 py-1 text-[11px]"
+                />
+                <button
+                  onClick={() =>
+                    enqueue(
+                      '/api/metadata/batch',
+                      { ids: [detail.item.id], action: isFavorite ? 'unfavorite' : 'favorite' },
+                      '收藏状态已更新',
                     )
                   }
+                  title={isFavorite ? '取消收藏' : '收藏'}
+                  className={`ml-auto flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                    isFavorite
+                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-ink'
+                      : 'border-line text-ink-mute hover:border-rose-500/40 hover:text-rose-ink'
+                  }`}
                 >
-                  {tag.name} ×
+                  <Heart size={14} className={isFavorite ? 'fill-current' : ''} />
                 </button>
-              ))}
-              <input
-                value={newTag}
-                onChange={(e) => setNewTag(e.target.value)}
-                placeholder="新标签"
-                className="w-20 py-0.5 text-[10px]"
-              />
-              <Button
-                onClick={() => {
-                  if (!newTag.trim()) return;
-                  enqueue(
-                    `/api/metadata/${detail.item.id}/tags`,
-                    { tag: newTag.trim(), action: 'attach' },
-                    '已添加标签',
-                  );
-                  setNewTag('');
-                }}
-              >
-                添加
-              </Button>
-              <Button
-                onClick={() =>
-                  enqueue(
-                    '/api/metadata/batch',
-                    {
-                      ids: [detail.item.id],
-                      action: detail.user_tags.some((t) => t.name === detail.favorite_name)
-                        ? 'unfavorite'
-                        : 'favorite',
-                    },
-                    '收藏状态已更新',
-                  )
-                }
-              >
-                <Heart
-                  size={13}
-                  className={
-                    detail.user_tags.some((t) => t.name === detail.favorite_name)
-                      ? 'fill-rose-400 text-rose-400'
-                      : ''
-                  }
-                />
-              </Button>
+              </div>
             </div>
           </div>
 
-          <SectionTitle>字段与锁定</SectionTitle>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-2 pb-4">
-            {editableFields.map((field) => (
-              <div key={field} className="flex min-w-0 items-end gap-1">
-                <div className="min-w-0 flex-1">
-                  <Field label={field}>
-                    {field === 'plot' ? (
-                      <textarea
-                        rows={2}
-                        value={draft[field] ?? ''}
-                        onChange={(e) => setDraft((prev) => ({ ...prev, [field]: e.target.value }))}
-                        className="w-full resize-none"
-                      />
-                    ) : (
-                      <input
-                        value={draft[field] ?? ''}
-                        onChange={(e) => setDraft((prev) => ({ ...prev, [field]: e.target.value }))}
-                        className="w-full"
-                      />
-                    )}
-                  </Field>
+          <div className="panel-flat mb-4 p-4">
+            <SectionTitle>字段与锁定</SectionTitle>
+            <div className="grid grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2">
+              {editableFields.map((field) => (
+                <div key={field} className="flex min-w-0 items-end gap-1.5">
+                  <div className="min-w-0 flex-1">
+                    <Field label={fieldLabels[field]} hint={field}>
+                      {field === 'plot' ? (
+                        <textarea
+                          rows={2}
+                          value={draft[field] ?? ''}
+                          onChange={(e) =>
+                            setDraft((prev) => ({ ...prev, [field]: e.target.value }))
+                          }
+                          className="w-full resize-none"
+                        />
+                      ) : (
+                        <input
+                          value={draft[field] ?? ''}
+                          onChange={(e) =>
+                            setDraft((prev) => ({ ...prev, [field]: e.target.value }))
+                          }
+                          className="w-full"
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <IconButton
+                    title={locks.includes(field) ? '解除锁定' : '锁定字段'}
+                    active={locks.includes(field)}
+                    onClick={() => void toggleLock(field)}
+                  >
+                    {locks.includes(field) ? <Lock size={13} /> : <LockOpen size={13} />}
+                  </IconButton>
                 </div>
-                <button
-                  onClick={() => toggleLock(field)}
-                  title={locks.includes(field) ? '解除锁定' : '锁定字段'}
-                  className={`mb-1 rounded border p-1.5 ${
-                    locks.includes(field)
-                      ? 'border-amber-700 bg-amber-950/50 text-amber-300'
-                      : 'border-slate-700 text-slate-600 hover:text-slate-300'
-                  }`}
-                >
-                  <Star size={12} className={locks.includes(field) ? 'fill-current' : ''} />
-                </button>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
-          <SectionTitle>来源对比</SectionTitle>
-          <div className="mb-4 overflow-hidden rounded border border-slate-800">
-            <table className="w-full text-[11px]">
-              <thead className="bg-slate-800/50 text-slate-400">
-                <tr>
-                  <th className="px-2 py-1 text-left font-medium">字段</th>
-                  <th className="px-2 py-1 text-left font-medium">采用来源</th>
-                  {Object.keys(detail.item.raw ?? {}).map((site) => (
-                    <th key={site} className="px-2 py-1 text-left font-medium">
-                      {site}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {editableFields
-                  .filter((field) =>
-                    Object.values(detail.item.raw ?? {}).some((row) => row[field] !== undefined),
-                  )
-                  .map((field) => (
-                    <tr key={field} className="border-t border-slate-800/70">
-                      <td className="px-2 py-1 text-slate-300">{field}</td>
-                      <td className="px-2 py-1 text-blue-300">
-                        {detail.item.field_sources?.[field] ?? '-'}
-                      </td>
-                      {Object.keys(detail.item.raw ?? {}).map((site) => {
-                        const value = detail.item.raw?.[site]?.[field];
-                        return (
-                          <td key={site} className="max-w-40 truncate px-2 py-1 text-slate-400">
-                            {value === undefined || value === null
-                              ? '-'
-                              : Array.isArray(value)
-                                ? value.join(', ')
-                                : String(value)}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+          <div className="panel-flat mb-4 overflow-hidden">
+            <div className="border-b border-line px-4 py-3">
+              <SectionTitle>来源对比</SectionTitle>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="table-base text-[12px]">
+                <thead>
+                  <tr>
+                    <th>字段</th>
+                    <th>采用来源</th>
+                    {Object.keys(detail.item.raw ?? {}).map((site) => (
+                      <th key={site}>{site}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {editableFields
+                    .filter((field) =>
+                      Object.values(detail.item.raw ?? {}).some((row) => row[field] !== undefined),
+                    )
+                    .map((field) => (
+                      <tr key={field}>
+                        <td className="text-ink-soft">{fieldLabels[field]}</td>
+                        <td className="text-accent-ink">
+                          {detail.item.field_sources?.[field] ?? '-'}
+                        </td>
+                        {Object.keys(detail.item.raw ?? {}).map((site) => {
+                          const value = detail.item.raw?.[site]?.[field];
+                          return (
+                            <td key={site} className="max-w-40 truncate text-ink-mute">
+                              {value === undefined || value === null
+                                ? '-'
+                                : Array.isArray(value)
+                                  ? value.join(', ')
+                                  : String(value)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
             {Object.keys(detail.item.raw ?? {}).length === 0 && (
-              <div className="px-2 py-3 text-center text-slate-600">暂无来源快照</div>
+              <div className="px-4 py-6 text-center text-[12px] text-ink-mute">暂无来源快照</div>
             )}
           </div>
 
-          <SectionTitle>关联文件</SectionTitle>
-          <div className="mb-4 overflow-hidden rounded border border-slate-800">
+          <div className="panel-flat mb-4">
+            <div className="border-b border-line px-4 py-3">
+              <SectionTitle>关联文件</SectionTitle>
+            </div>
             {detail.files.length === 0 ? (
-              <div className="px-2 py-3 text-center text-slate-600">没有挂载文件</div>
+              <div className="px-4 py-6 text-center text-[12px] text-ink-mute">没有挂载文件</div>
             ) : (
               detail.files.map((file) => (
                 <div
                   key={file.id}
-                  className="flex items-center gap-2 border-b border-slate-800/70 px-2 py-1.5 text-[11px] last:border-0"
+                  className="flex items-center gap-2.5 border-b border-line/60 px-4 py-2.5 text-[11.5px] last:border-0"
                 >
                   <span
-                    className="min-w-0 flex-1 truncate font-mono text-slate-400"
+                    className="min-w-0 flex-1 truncate font-mono text-ink-mute"
                     title={file.path}
                   >
                     {file.path}
                   </span>
-                  <span className="text-slate-500">{file.definition || '-'}</span>
-                  <span className="text-slate-500">{sizeText(file.size)}</span>
-                  <Button
-                    variant="subtle"
+                  <Badge>{file.definition || '-'}</Badge>
+                  <span className="w-16 text-right text-ink-mute">{sizeText(file.size)}</span>
+                  <IconButton
+                    title="整理落盘"
                     onClick={() =>
                       enqueue('/api/organize', { media_file_id: file.id }, '整理任务已入队')
                     }
-                    title="整理落盘"
                   >
-                    <Scissors size={12} />
-                  </Button>
+                    <Scissors size={13} />
+                  </IconButton>
                 </div>
               ))
             )}
           </div>
 
-          <SectionTitle>评论</SectionTitle>
-          <div className="space-y-1.5 pb-2">
-            {detail.comments.map((item) => (
-              <div
-                key={item.id}
-                className="rounded border border-slate-800 px-2 py-1.5 text-xs text-slate-300"
-              >
-                <div className="whitespace-pre-wrap">{item.body}</div>
-                <div className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-600">
-                  <span>{shortTime(item.created_at)}</span>
-                  {item.updated_at !== item.created_at && <span>已编辑</span>}
-                  <button
-                    className="ml-auto hover:text-rose-400"
-                    onClick={async () => {
+          <div className="panel-flat p-4">
+            <SectionTitle>评论</SectionTitle>
+            <div className="mb-3 flex flex-col gap-2">
+              {detail.comments.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-line/70 bg-tint px-3 py-2.5 text-[12px] text-ink-soft"
+                >
+                  <div className="whitespace-pre-wrap leading-5">{item.body}</div>
+                  <div className="mt-1.5 flex items-center gap-2 text-[10.5px] text-ink-mute">
+                    <span>{shortTime(item.created_at)}</span>
+                    {item.updated_at !== item.created_at && <span>已编辑</span>}
+                    <button
+                      className="ml-auto transition-colors hover:text-rose-ink"
+                      onClick={async () => {
+                        try {
+                          await api(`/api/comments/${item.id}`, { method: 'DELETE' });
+                          reload();
+                        } catch (err) {
+                          notify((err as Error).message);
+                        }
+                      }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {detail.comments.length === 0 && (
+                <div className="py-2 text-center text-[11px] text-ink-mute">还没有评论</div>
+              )}
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.currentTarget.blur();
+                    void (async () => {
+                      if (!comment.trim()) return;
                       try {
-                        await api(`/api/comments/${item.id}`, { method: 'DELETE' });
+                        await api(`/api/metadata/${detail.item.id}/comments`, {
+                          method: 'POST',
+                          body: JSON.stringify({ body: comment }),
+                        });
+                        setComment('');
                         reload();
                       } catch (err) {
                         notify((err as Error).message);
                       }
-                    }}
-                  >
-                    删除
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="flex gap-1.5">
-            <input
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-              placeholder="添加评论（Markdown）"
-              className="flex-1"
-            />
-            <Button
-              onClick={async () => {
-                if (!comment.trim()) return;
-                try {
-                  await api(`/api/metadata/${detail.item.id}/comments`, {
-                    method: 'POST',
-                    body: JSON.stringify({ body: comment }),
-                  });
-                  setComment('');
-                  reload();
-                } catch (err) {
-                  notify((err as Error).message);
-                }
-              }}
-            >
-              发送
-            </Button>
+                    })();
+                  }
+                }}
+                placeholder="添加评论（Markdown）"
+                className="min-w-0 flex-1"
+              />
+              <Button
+                onClick={async () => {
+                  if (!comment.trim()) return;
+                  try {
+                    await api(`/api/metadata/${detail.item.id}/comments`, {
+                      method: 'POST',
+                      body: JSON.stringify({ body: comment }),
+                    });
+                    setComment('');
+                    reload();
+                  } catch (err) {
+                    notify((err as Error).message);
+                  }
+                }}
+              >
+                发送
+              </Button>
+            </div>
           </div>
         </Drawer>
       )}

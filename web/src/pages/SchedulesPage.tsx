@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Clock, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { CalendarClock, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { api, shortTime, type Schedule } from '../api';
-import { Badge, Button, Empty, Field, Modal } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Empty,
+  Field,
+  IconButton,
+  Modal,
+  PageToolbar,
+  SectionTitle,
+} from '../components/ui';
 
 type Draft = {
   name: string;
@@ -10,6 +19,18 @@ type Draft = {
   payload: string;
   enabled: boolean;
 };
+
+const taskTypeLabel: Record<string, string> = {
+  scan_library: '扫描媒体库',
+  feed_fetch: '拉取全部订阅',
+  cleanup: '清理未引用资源',
+};
+
+const cronPresets = [
+  { label: '每天 03:00', cron: '0 3 * * *' },
+  { label: '每 6 小时', cron: '0 */6 * * *' },
+  { label: '每周一 04:00', cron: '0 4 * * 1' },
+];
 
 export default function SchedulesPage({ notify }: { notify: (text: string) => void }) {
   const [items, setItems] = useState<Schedule[]>([]);
@@ -53,10 +74,14 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="panel flex items-center gap-2 px-2 py-2">
-        <span className="flex items-center gap-1.5 text-xs text-slate-300">
-          <Clock size={14} className="text-violet-400" /> 定时计划：{items.length} 条
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageToolbar>
+        <span className="flex items-center gap-2 text-[12.5px] text-ink-soft">
+          <CalendarClock size={15} className="text-violet-ink" />
+          <span className="font-semibold text-ink">{items.length}</span> 条定时计划
+        </span>
+        <span className="hidden text-[11px] text-ink-mute sm:inline">
+          由 cron 驱动，到点自动向队列投递任务
         </span>
         <Button
           variant="primary"
@@ -72,96 +97,117 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
             setEditing('new');
           }}
         >
-          <Plus size={13} /> 新建计划
+          <Plus size={14} /> 新建计划
         </Button>
-      </div>
-      <div className="panel min-h-0 flex-1 overflow-auto">
+      </PageToolbar>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {items.length === 0 ? (
-          <Empty text="还没有计划任务" />
+          <div className="panel">
+            <Empty
+              text="还没有计划任务，可以定时扫描媒体库或拉取订阅"
+              icon={<CalendarClock size={20} />}
+            />
+          </div>
         ) : (
-          <table className="w-full border-collapse text-xs">
-            <thead className="sticky top-0 bg-[#141b2a] text-left text-[11px] text-slate-400">
-              <tr>
-                <th className="px-2 py-1.5 font-medium">名称</th>
-                <th className="px-2 py-1.5 font-medium">Cron</th>
-                <th className="px-2 py-1.5 font-medium">任务类型</th>
-                <th className="px-2 py-1.5 font-medium">参数</th>
-                <th className="px-2 py-1.5 font-medium">下次运行</th>
-                <th className="px-2 py-1.5 font-medium">上次运行</th>
-                <th className="px-2 py-1.5" />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((sc) => (
-                <tr key={sc.id} className="border-t border-slate-800/70 hover:bg-slate-800/40">
-                  <td className="px-2 py-1.5">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fit,minmax(320px,1fr))]">
+            {items.map((sc) => (
+              <div key={sc.id} className="panel flex flex-col p-4">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500/20 to-indigo-500/10 text-violet-ink">
+                    <CalendarClock size={17} />
+                  </span>
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      {sc.name}
-                      <Badge tone={sc.enabled ? 'green' : 'slate'}>
+                      <span className="truncate text-[14px] font-semibold text-ink">{sc.name}</span>
+                      <Badge dot tone={sc.enabled ? 'green' : 'slate'}>
                         {sc.enabled ? '启用' : '停用'}
                       </Badge>
                     </div>
-                  </td>
-                  <td className="px-2 py-1.5 font-mono text-blue-300">{sc.cron}</td>
-                  <td className="px-2 py-1.5">{sc.task_type}</td>
-                  <td className="max-w-xs truncate px-2 py-1.5 font-mono text-[11px] text-slate-500">
-                    {JSON.stringify(sc.payload ?? {})}
-                  </td>
-                  <td className="px-2 py-1.5 text-slate-400">{shortTime(sc.next_run)}</td>
-                  <td className="px-2 py-1.5 text-slate-500">{shortTime(sc.last_run)}</td>
-                  <td className="px-2 py-1.5">
-                    <div className="flex justify-end gap-1">
-                      <Button
-                        onClick={async () => {
-                          try {
-                            const res = await api<{ task_id: number }>(
-                              `/api/schedules/${sc.id}/trigger`,
-                              { method: 'POST' },
-                            );
-                            notify(`任务 #${res.task_id} 已入队`);
-                          } catch (err) {
-                            notify((err as Error).message);
-                          }
-                        }}
-                      >
-                        <Play size={12} /> 立即运行
-                      </Button>
-                      <Button
-                        variant="subtle"
-                        title="编辑"
-                        onClick={() => {
-                          setDraft({
-                            name: sc.name,
-                            cron: sc.cron,
-                            task_type: sc.task_type,
-                            payload: JSON.stringify(sc.payload ?? {}, null, 2),
-                            enabled: sc.enabled,
-                          });
-                          setEditing(sc);
-                        }}
-                      >
-                        <Pencil size={13} />
-                      </Button>
-                      <Button
-                        variant="subtle"
-                        title="删除"
-                        onClick={async () => {
-                          try {
-                            await api(`/api/schedules/${sc.id}`, { method: 'DELETE' });
-                            setRefresh((v) => v + 1);
-                          } catch (err) {
-                            notify((err as Error).message);
-                          }
-                        }}
-                      >
-                        <Trash2 size={13} />
-                      </Button>
+                    <div className="mt-1 text-[11px] text-ink-mute">
+                      {taskTypeLabel[sc.task_type] ?? sc.task_type}
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </div>
+                  <div className="flex gap-1">
+                    <IconButton
+                      title="编辑"
+                      onClick={() => {
+                        setDraft({
+                          name: sc.name,
+                          cron: sc.cron,
+                          task_type: sc.task_type,
+                          payload: JSON.stringify(sc.payload ?? {}, null, 2),
+                          enabled: sc.enabled,
+                        });
+                        setEditing(sc);
+                      }}
+                    >
+                      <Pencil size={13} />
+                    </IconButton>
+                    <IconButton
+                      title="删除"
+                      onClick={async () => {
+                        if (!window.confirm(`删除计划「${sc.name}」？`)) return;
+                        try {
+                          await api(`/api/schedules/${sc.id}`, { method: 'DELETE' });
+                          setRefresh((v) => v + 1);
+                          notify('计划任务已删除');
+                        } catch (err) {
+                          notify((err as Error).message);
+                        }
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </IconButton>
+                  </div>
+                </div>
+
+                <div className="mt-3 rounded-xl border border-line/60 bg-canvas/40 px-3 py-2">
+                  <div className="text-[10px] tracking-wide text-ink-mute uppercase">
+                    Cron 表达式
+                  </div>
+                  <div className="mt-0.5 font-mono text-[13px] text-accent-ink">{sc.cron}</div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-3 text-[11px]">
+                  <div>
+                    <div className="text-ink-mute">下次运行</div>
+                    <div className="mt-0.5 text-ink-soft">{shortTime(sc.next_run)}</div>
+                  </div>
+                  <div>
+                    <div className="text-ink-mute">上次运行</div>
+                    <div className="mt-0.5 text-ink-soft">{shortTime(sc.last_run)}</div>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center gap-2 border-t border-line/60 pt-3">
+                  <span
+                    className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-ink-mute"
+                    title={JSON.stringify(sc.payload ?? {})}
+                  >
+                    {JSON.stringify(sc.payload ?? {})}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={async () => {
+                      try {
+                        const res = await api<{ task_id: number }>(
+                          `/api/schedules/${sc.id}/trigger`,
+                          { method: 'POST' },
+                        );
+                        notify(`任务 #${res.task_id} 已入队`);
+                      } catch (err) {
+                        notify((err as Error).message);
+                      }
+                    }}
+                  >
+                    <Play size={12} /> 立即运行
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
@@ -178,19 +224,13 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
             </>
           }
         >
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="名称">
               <input
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 className="w-full"
-              />
-            </Field>
-            <Field label="Cron" hint="分 时 日 月 周">
-              <input
-                value={draft.cron}
-                onChange={(e) => setDraft({ ...draft, cron: e.target.value })}
-                className="w-full font-mono"
+                placeholder="例如：每日全库扫描"
               />
             </Field>
             <Field label="任务类型">
@@ -204,27 +244,56 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
                 <option value="cleanup">清理未引用资源</option>
               </select>
             </Field>
-            <div className="flex items-end pb-1">
-              <label className="flex items-center gap-1.5 text-xs text-slate-300">
+            <div className="sm:col-span-2">
+              <Field label="Cron 表达式" hint="分 时 日 月 周">
                 <input
-                  type="checkbox"
-                  checked={draft.enabled}
-                  onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-                  className="accent-blue-600"
+                  value={draft.cron}
+                  onChange={(e) => setDraft({ ...draft, cron: e.target.value })}
+                  className="w-full font-mono"
+                  placeholder="0 3 * * *"
                 />
-                启用该计划
-              </label>
+              </Field>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {cronPresets.map((preset) => (
+                  <button
+                    key={preset.cron}
+                    onClick={() => setDraft({ ...draft, cron: preset.cron })}
+                    className={`rounded-lg border px-2 py-1 text-[11px] transition-colors ${
+                      draft.cron === preset.cron
+                        ? 'border-indigo-400/40 bg-indigo-500/10 text-accent-ink'
+                        : 'border-line text-ink-mute hover:border-line-strong hover:text-ink'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <Field label="任务参数" hint="JSON 对象">
                 <textarea
-                  rows={3}
+                  rows={4}
                   value={draft.payload}
                   onChange={(e) => setDraft({ ...draft, payload: e.target.value })}
-                  className="w-full resize-none font-mono text-[11px]"
+                  className="w-full resize-none font-mono text-[11px] leading-5"
                 />
               </Field>
             </div>
+            <label className="flex items-center gap-1.5 text-[12px] text-ink-soft">
+              <input
+                type="checkbox"
+                checked={draft.enabled}
+                onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+              />
+              启用该计划
+            </label>
+          </div>
+          <div className="mt-4">
+            <SectionTitle>提示</SectionTitle>
+            <p className="text-[11px] leading-5 text-ink-mute">
+              Cron 采用标准五段式。触发后任务进入持久化队列，由 Worker
+              按优先级执行；计划本身不会阻塞服务。
+            </p>
           </div>
         </Modal>
       )}

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="bronze" x1="96" y1="64" x2="420" y2="456" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e6c78f"/>
+      <stop offset=".28" stop-color="#c18b4f"/>
+      <stop offset=".62" stop-color="#8d5a2d"/>
+      <stop offset="1" stop-color="#4e3118"/>
+    </linearGradient>
+    <linearGradient id="bevel" x1="120" y1="90" x2="400" y2="430" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8a5a30"/>
+      <stop offset=".5" stop-color="#6a4220"/>
+      <stop offset="1" stop-color="#432711"/>
+    </linearGradient>
+    <radialGradient id="field" cx=".38" cy=".3" r=".78">
+      <stop stop-color="#8b5a2e"/>
+      <stop offset=".55" stop-color="#704622"/>
+      <stop offset="1" stop-color="#4f3117"/>
+    </radialGradient>
+    <linearGradient id="knob" x1="216" y1="212" x2="292" y2="300" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#dfba7c"/>
+      <stop offset=".5" stop-color="#a66e38"/>
+      <stop offset="1" stop-color="#5f3a1c"/>
+    </linearGradient>
+    <radialGradient id="patina" cx=".72" cy=".22" r=".85">
+      <stop offset=".42" stop-color="#5f927c" stop-opacity="0"/>
+      <stop offset=".78" stop-color="#548a75" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#3f7564" stop-opacity=".62"/>
+    </radialGradient>
+    <radialGradient id="sheen" cx=".3" cy=".18" r=".7">
+      <stop stop-color="#eef3df" stop-opacity=".34"/>
+      <stop offset=".5" stop-color="#eef3df" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#eef3df" stop-opacity="0"/>
+    </radialGradient>
+    <g id="stud"><circle r="10.5" fill="#3d2310" opacity=".55"/><circle r="8" fill="#e8c087" stroke="#6b431f" stroke-width="1.2"/><circle cx="-2.2" cy="-2.2" r="2.4" fill="#fff0cf" opacity=".55"/></g>
+    <path id="scroll" d="M0-11c9 0 13 7 9 13-3 6-12 7-16 2-3-4-1-9 4-9 4 0 6 3 4 6" stroke="#f0cf95" stroke-width="3.2" stroke-linecap="round" opacity=".82"/>
+    <clipPath id="disc"><circle cx="256" cy="256" r="232"/></clipPath>
+    <filter id="grain" x="0" y="0" width="512" height="512">
+      <feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="3" seed="7" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="table" tableValues="0 .18"/></feComponentTransfer>
+    </filter>
+    <filter id="blur18" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="18"/></filter>
+  </defs>
+  <ellipse cx="256" cy="286" rx="202" ry="190" fill="#120b05" opacity=".55" filter="url(#blur18)"/>
+  <g>
+    <circle cx="256" cy="256" r="232" fill="url(#bronze)" stroke="#4a2c12" stroke-width="6"/>
+    <circle cx="256" cy="256" r="229" fill="none" stroke="#f4d9a8" stroke-width="2" opacity=".38"/>
+    <circle cx="256" cy="256" r="222" fill="none" stroke="#f8dfae" stroke-width="2" opacity=".28"/>
+    <circle cx="256" cy="256" r="220" fill="url(#bevel)"/>
+    <circle cx="256" cy="256" r="198" fill="none" stroke="#4b2d15" stroke-width="3" opacity=".55"/>
+    <g transform="translate(256 256)">
+      <use href="#stud" transform="rotate(0) translate(0 -206)"/>
+      <use href="#stud" transform="rotate(90) translate(0 -206)"/>
+      <use href="#stud" transform="rotate(180) translate(0 -206)"/>
+      <use href="#stud" transform="rotate(270) translate(0 -206)"/>
+    </g>
+    
+    <circle cx="256" cy="256" r="194" fill="#5c3719"/>
+    <g transform="translate(256 256)">
+      <use href="#scroll" transform="rotate(45) translate(0 -176) scale(1.35)"/>
+      <use href="#scroll" transform="rotate(135) translate(0 -176) scale(1.35)"/>
+      <use href="#scroll" transform="rotate(225) translate(0 -176) scale(1.35)"/>
+      <use href="#scroll" transform="rotate(315) translate(0 -176) scale(1.35)"/>
+    </g>
+    <circle cx="256" cy="256" r="164" fill="url(#field)" stroke="#4f3016" stroke-width="3"/>
+    <g clip-path="url(#disc)" filter="url(#blur18)" opacity=".5">
+      <path d="M318 42c54 18 90 58 103 108-52-6-94-40-115-86Z" fill="#4f7d68" opacity=".8"/>
+      <path d="M58 292c24 44 62 76 112 94-52 18-108 2-138-36Z" fill="#497763" opacity=".75"/>
+      <path d="M398 330c28 12 48 34 58 60-30 6-58-4-78-22Z" fill="#5c8d78" opacity=".7"/>
+    </g>
+    <rect x="200" y="200" width="112" height="112" rx="10" transform="rotate(45 256 256)" fill="#74451f" stroke="#3b2310" stroke-width="3"/>
+    <rect x="211" y="211" width="90" height="90" rx="7" transform="rotate(45 256 256)" fill="none" stroke="#d8ad70" stroke-width="1.8" opacity=".55"/>
+    <circle cx="256" cy="256" r="48" fill="#4c2d15" opacity=".55"/>
+    <circle cx="256" cy="256" r="42" fill="url(#knob)" stroke="#4a2c12" stroke-width="3"/>
+    <circle cx="256" cy="256" r="32" fill="none" stroke="#f4d6a1" stroke-width="1.5" opacity=".38"/>
+    <circle cx="256" cy="256" r="25" fill="#7b4a24" stroke="#4b2c14" stroke-width="2"/>
+    <circle cx="256" cy="256" r="16" fill="#3f2613"/>
+    <circle cx="256" cy="256" r="8" fill="#170e07"/>
+    <path d="M228 228a40 40 0 0 1 25-17" stroke="#ffe7b8" stroke-width="3" stroke-linecap="round" opacity=".45"/>
+    <rect width="512" height="512" clip-path="url(#disc)" filter="url(#grain)" opacity=".22" style="mix-blend-mode:soft-light"/>
+    <circle cx="256" cy="256" r="232" fill="url(#patina)" style="mix-blend-mode:multiply"/>
+    <circle cx="256" cy="256" r="232" fill="url(#sheen)"/>
+  </g>
+</svg>

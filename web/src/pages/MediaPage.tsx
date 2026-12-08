@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, Scissors, Search, Trash2 } from 'lucide-react';
+import { FileVideo, RefreshCw, Scissors, Trash2 } from 'lucide-react';
 import { api, query, shortTime, sizeText, type MediaFile, type Page } from '../api';
-import { Badge, Button, Empty } from '../components/ui';
+import { Badge, Button, Empty, IconButton, PageToolbar, SearchField } from '../components/ui';
 
 export default function MediaPage({ notify }: { notify: (text: string) => void }) {
   const [data, setData] = useState<MediaFile[]>([]);
@@ -45,28 +45,29 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
     setSelected(next);
   };
 
+  const allSelected = data.length > 0 && data.every((file) => selected.has(file.id));
+  const page = Math.floor(offset / limit) + 1;
+  const pages = Math.max(1, Math.ceil(total / limit));
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="panel flex items-center gap-2 px-2 py-2">
-        <div className="relative">
-          <Search size={13} className="absolute top-2 left-2 text-slate-500" />
-          <input
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setOffset(0);
-            }}
-            placeholder="搜索路径"
-            className="w-64 pl-7"
-          />
-        </div>
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageToolbar>
+        <SearchField
+          value={search}
+          onChange={(value) => {
+            setSearch(value);
+            setOffset(0);
+          }}
+          placeholder="搜索文件路径"
+          className="min-w-[200px] flex-1 md:max-w-sm"
+        />
         <select
           value={definition}
           onChange={(e) => {
             setDefinition(e.target.value);
             setOffset(0);
           }}
-          className="w-28"
+          className="w-full sm:w-32"
         >
           <option value="">全部分辨率</option>
           <option value="2160p">4K</option>
@@ -74,9 +75,17 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
           <option value="720p">720p</option>
           <option value="480p">480p</option>
         </select>
-        <span className="text-[11px] text-slate-500">共 {total} 个文件</span>
-        <div className="ml-auto flex gap-1">
+        <span className="text-[12px] text-ink-mute">
+          共 <span className="text-ink-soft">{total}</span> 个文件
+        </span>
+        <div className="ml-auto flex items-center gap-1.5">
+          {selected.size > 0 && (
+            <Badge tone="blue" dot>
+              已选 {selected.size}
+            </Badge>
+          )}
           <Button
+            variant="danger"
             disabled={selected.size === 0}
             onClick={() =>
               act(
@@ -88,67 +97,82 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
           >
             <Trash2 size={13} /> 删除索引
           </Button>
-          <Button onClick={() => setRefresh((v) => v + 1)}>
-            <RefreshCw size={13} /> 刷新
-          </Button>
+          <IconButton title="刷新" onClick={() => setRefresh((v) => v + 1)}>
+            <RefreshCw size={14} />
+          </IconButton>
         </div>
-      </div>
-      <div className="panel min-h-0 flex-1 overflow-auto">
+      </PageToolbar>
+
+      <div className="panel min-h-0 max-h-full overflow-auto">
         {data.length === 0 ? (
-          <Empty text="没有匹配的文件" />
+          <Empty text="没有匹配的文件" icon={<FileVideo size={20} />} />
         ) : (
-          <table className="w-full border-collapse text-xs">
-            <thead className="sticky top-0 bg-[#141b2a] text-left text-[11px] text-slate-400">
+          <table className="table-base">
+            <thead>
               <tr>
-                <th className="w-8 px-2 py-1.5" />
-                <th className="px-2 py-1.5 font-medium">路径</th>
-                <th className="px-2 py-1.5 font-medium">清晰度</th>
-                <th className="px-2 py-1.5 font-medium">性质</th>
-                <th className="px-2 py-1.5 font-medium">大小</th>
-                <th className="px-2 py-1.5 font-medium">更新</th>
-                <th className="px-2 py-1.5" />
+                <th className="w-10">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={() => {
+                      if (allSelected) setSelected(new Set());
+                      else setSelected(new Set(data.map((file) => file.id)));
+                    }}
+                    aria-label="全选"
+                  />
+                </th>
+                <th>文件路径</th>
+                <th>清晰度</th>
+                <th>性质</th>
+                <th>大小</th>
+                <th>更新</th>
+                <th className="w-12" />
               </tr>
             </thead>
             <tbody>
               {data.map((file) => (
-                <tr key={file.id} className="border-t border-slate-800/70 hover:bg-slate-800/40">
-                  <td className="px-2 py-1.5">
+                <tr key={file.id} className={selected.has(file.id) ? 'bg-indigo-500/[0.06]' : ''}>
+                  <td>
                     <input
                       type="checkbox"
                       checked={selected.has(file.id)}
                       onChange={() => toggle(file.id)}
-                      className="accent-blue-600"
+                      aria-label={`选择 ${file.path}`}
                     />
                   </td>
                   <td
-                    className="max-w-2xl truncate px-2 py-1.5 font-mono text-[11px] text-slate-300"
+                    className="max-w-2xl truncate font-mono text-[11.5px] text-ink-soft"
                     title={file.path}
                   >
                     {file.path}
                   </td>
-                  <td className="px-2 py-1.5">
-                    <Badge>{file.definition || '-'}</Badge>
+                  <td>
+                    <Badge tone={file.definition === '2160p' ? 'violet' : 'slate'}>
+                      {file.definition || '-'}
+                    </Badge>
                   </td>
-                  <td className="px-2 py-1.5">
-                    <div className="flex gap-1">
+                  <td>
+                    <div className="flex flex-wrap gap-1">
                       {file.uncensored && <Badge tone="rose">无码</Badge>}
                       {file.censored && <Badge tone="blue">有码</Badge>}
                       {file.has_subtitle && <Badge tone="green">中字</Badge>}
                       {file.mosaic && <Badge tone="amber">{file.mosaic}</Badge>}
+                      {!file.uncensored && !file.censored && !file.has_subtitle && !file.mosaic && (
+                        <span className="text-[11px] text-ink-mute">—</span>
+                      )}
                     </div>
                   </td>
-                  <td className="px-2 py-1.5 text-slate-400">{sizeText(file.size)}</td>
-                  <td className="px-2 py-1.5 text-slate-500">{shortTime(file.updated_at)}</td>
-                  <td className="px-2 py-1.5">
-                    <Button
-                      variant="subtle"
+                  <td className="text-[12px] text-ink-mute tabular-nums">{sizeText(file.size)}</td>
+                  <td className="text-[12px] text-ink-mute">{shortTime(file.updated_at)}</td>
+                  <td>
+                    <IconButton
                       title="整理落盘"
                       onClick={() =>
-                        act('/api/organize', { media_file_id: file.id }, '整理任务已入队')
+                        void act('/api/organize', { media_file_id: file.id }, '整理任务已入队')
                       }
                     >
                       <Scissors size={13} />
-                    </Button>
+                    </IconButton>
                   </td>
                 </tr>
               ))}
@@ -156,13 +180,24 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
           </table>
         )}
       </div>
-      <div className="flex items-center gap-2 text-[11px] text-slate-500">
-        <span>每页 {limit}</span>
-        <div className="ml-auto flex gap-1">
-          <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>
+
+      <div className="flex shrink-0 items-center gap-3 text-[12px] text-ink-mute">
+        <span>
+          第 {page} / {pages} 页 · 每页 {limit} 条
+        </span>
+        <div className="ml-auto flex gap-1.5">
+          <Button
+            size="sm"
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(0, offset - limit))}
+          >
             上一页
           </Button>
-          <Button disabled={offset + limit >= total} onClick={() => setOffset(offset + limit)}>
+          <Button
+            size="sm"
+            disabled={offset + limit >= total}
+            onClick={() => setOffset(offset + limit)}
+          >
             下一页
           </Button>
         </div>

@@ -1,7 +1,25 @@
 import { useEffect, useState } from 'react';
-import { FolderOpen, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  ArrowUp,
+  FolderOpen,
+  Library as LibraryIcon,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { api, type Library, type Settings } from '../api';
-import { Badge, Button, Field, Modal, SectionTitle } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Empty,
+  Field,
+  IconButton,
+  Modal,
+  PageToolbar,
+  SectionTitle,
+} from '../components/ui';
 
 type Draft = {
   name: string;
@@ -32,6 +50,13 @@ function toDraft(lib: Library | null, settings: Settings | null): Draft {
     templates: JSON.stringify(lib?.templates ?? settings?.default_templates ?? {}, null, 2),
   };
 }
+
+const moveModeLabels: Record<string, string> = {
+  move: '移动',
+  copy: '复制',
+  hardlink: '硬链接',
+  symlink: '软链接',
+};
 
 export default function LibrariesPage({ notify }: { notify: (text: string) => void }) {
   const [libs, setLibs] = useState<Library[]>([]);
@@ -111,32 +136,57 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
     }
   };
 
+  const parentPath = (path: string) => {
+    const trimmed = path.replace(/\/+$/, '');
+    const index = trimmed.lastIndexOf('/');
+    return index <= 0 ? '/' : trimmed.slice(0, index);
+  };
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="panel flex items-center gap-2 px-2 py-2">
-        <span className="text-xs text-slate-300">已登记 {libs.length} 个媒体库</span>
-        <Button className="ml-auto" variant="primary" onClick={() => openEditor('new')}>
-          <Plus size={13} /> 新建媒体库
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageToolbar>
+        <span className="flex items-center gap-2 text-[12.5px] text-ink-soft">
+          <LibraryIcon size={15} className="text-accent-ink" />
+          已登记 <span className="font-semibold text-ink">{libs.length}</span> 个媒体库
+        </span>
+        <span className="hidden text-[11px] text-ink-mute sm:inline">
+          扫描目录、识别番号，并写入片库索引
+        </span>
+        <Button variant="primary" className="ml-auto" onClick={() => openEditor('new')}>
+          <Plus size={14} /> 新建媒体库
         </Button>
-      </div>
+      </PageToolbar>
+
       <div className="min-h-0 flex-1 overflow-y-auto">
         {libs.length === 0 ? (
-          <div className="panel py-16 text-center text-slate-500">
-            还没有媒体库。新建一个库并扫描，即可把视频登记进片库。
+          <div className="panel">
+            <Empty
+              text="还没有媒体库。新建一个库并扫描，即可把视频登记进片库。"
+              icon={<LibraryIcon size={20} />}
+            />
           </div>
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-2">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fit,minmax(320px,1fr))]">
             {libs.map((lib) => (
-              <div key={lib.id} className="panel p-3">
-                <div className="flex items-center gap-2">
-                  <FolderOpen size={15} className="text-blue-400" />
-                  <span className="text-sm font-semibold text-slate-100">{lib.name}</span>
-                  <div className="ml-auto flex gap-1">
-                    <Button variant="subtle" title="编辑" onClick={() => openEditor(lib)}>
+              <div key={lib.id} className="panel group flex flex-col p-4">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/20 to-violet-500/10 text-accent-ink">
+                    <FolderOpen size={18} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[14px] font-semibold text-ink">{lib.name}</div>
+                    <div
+                      className="mt-1 truncate font-mono text-[11px] text-ink-mute"
+                      title={lib.root_path}
+                    >
+                      {lib.root_path}
+                    </div>
+                  </div>
+                  <div className="flex gap-1 opacity-70 transition-opacity group-hover:opacity-100">
+                    <IconButton title="编辑" onClick={() => openEditor(lib)}>
                       <Pencil size={13} />
-                    </Button>
-                    <Button
-                      variant="subtle"
+                    </IconButton>
+                    <IconButton
                       title="删除"
                       onClick={async () => {
                         if (!window.confirm(`删除媒体库「${lib.name}」的索引？磁盘文件不受影响。`))
@@ -151,29 +201,46 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                       }}
                     >
                       <Trash2 size={13} />
-                    </Button>
+                    </IconButton>
                   </div>
                 </div>
-                <div
-                  className="mt-2 truncate font-mono text-[11px] text-slate-400"
-                  title={lib.root_path}
-                >
-                  {lib.root_path}
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1">
-                  <Badge tone="blue">{lib.automation}</Badge>
-                  <Badge>{lib.move_mode}</Badge>
+
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <Badge tone="blue" dot>
+                    {lib.automation}
+                  </Badge>
+                  <Badge>{moveModeLabels[lib.move_mode] ?? lib.move_mode}</Badge>
                   {lib.auto_organize && <Badge tone="green">自动整理</Badge>}
                   {lib.write_nfo && <Badge tone="violet">写 NFO</Badge>}
                   {lib.copy_resources && <Badge tone="violet">复制图片</Badge>}
                 </div>
-                <div className="mt-3 flex items-center gap-2">
-                  <span className="text-[11px] text-slate-500">
-                    {Object.keys(lib.templates ?? {}).length} 条路径模板 · 最小 {lib.min_file_size}{' '}
-                    B
+
+                <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-line/60 bg-canvas/30 px-3 py-2.5 text-center">
+                  <div>
+                    <div className="text-[15px] font-semibold text-ink tabular-nums">
+                      {Object.keys(lib.templates ?? {}).length}
+                    </div>
+                    <div className="text-[10px] text-ink-mute">路径模板</div>
+                  </div>
+                  <div>
+                    <div className="text-[15px] font-semibold text-ink tabular-nums">
+                      {lib.skip_patterns.length}
+                    </div>
+                    <div className="text-[10px] text-ink-mute">跳过规则</div>
+                  </div>
+                  <div>
+                    <div className="text-[15px] font-semibold text-ink tabular-nums">
+                      {lib.min_file_size > 0 ? `${Math.round(lib.min_file_size / 1048576)}M` : '关'}
+                    </div>
+                    <div className="text-[10px] text-ink-mute">最小体积</div>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between">
+                  <span className="text-[11px] text-ink-mute">
+                    {lib.trailer_pattern ? '已配置预告片过滤' : '未配置预告片过滤'}
                   </span>
                   <Button
-                    className="ml-auto"
                     onClick={async () => {
                       try {
                         const res = await api<{ task_id: number }>(
@@ -199,123 +266,159 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
         <Modal
           title={editing === 'new' ? '新建媒体库' : `编辑媒体库 · ${editing.name}`}
           onClose={() => setEditing(null)}
+          wide
           footer={
             <>
               <Button onClick={() => setEditing(null)}>取消</Button>
-              <Button variant="primary" onClick={save}>
+              <Button variant="primary" onClick={() => void save()}>
                 保存
               </Button>
             </>
           }
         >
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="名称">
-              <input
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                className="w-full"
-              />
-            </Field>
-            <Field label="整理方式">
-              <select
-                value={draft.move_mode}
-                onChange={(e) => setDraft({ ...draft, move_mode: e.target.value })}
-                className="w-full"
-              >
-                <option value="move">move</option>
-                <option value="copy">copy</option>
-                <option value="hardlink">hardlink</option>
-                <option value="symlink">symlink</option>
-              </select>
-            </Field>
-            <Field label="根目录" hint="绝对路径">
-              <div className="flex gap-1">
+          <div className="mb-5">
+            <SectionTitle>基础信息</SectionTitle>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="名称">
                 <input
-                  value={draft.root_path}
-                  onChange={(e) => setDraft({ ...draft, root_path: e.target.value })}
-                  className="min-w-0 flex-1"
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  className="w-full"
+                  placeholder="例如：主片库"
                 />
-                <Button
-                  onClick={() => {
-                    setBrowsing(true);
-                    void browse();
-                  }}
+              </Field>
+              <Field label="整理方式">
+                <select
+                  value={draft.move_mode}
+                  onChange={(e) => setDraft({ ...draft, move_mode: e.target.value })}
+                  className="w-full"
                 >
-                  浏览
-                </Button>
+                  <option value="move">move · 移动</option>
+                  <option value="copy">copy · 复制</option>
+                  <option value="hardlink">hardlink · 硬链接</option>
+                  <option value="symlink">symlink · 软链接</option>
+                </select>
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label="根目录" hint="绝对路径，且必须位于安全目录内">
+                  <div className="flex gap-1.5">
+                    <input
+                      value={draft.root_path}
+                      onChange={(e) => setDraft({ ...draft, root_path: e.target.value })}
+                      className="min-w-0 flex-1 font-mono text-[12px]"
+                      placeholder="/media/library"
+                    />
+                    <Button
+                      onClick={() => {
+                        setBrowsing(true);
+                        void browse();
+                      }}
+                    >
+                      浏览
+                    </Button>
+                  </div>
+                </Field>
               </div>
-            </Field>
-            <Field label="自动化级别">
-              <select
-                value={draft.automation}
-                onChange={(e) => setDraft({ ...draft, automation: e.target.value })}
-                className="w-full"
-              >
-                <option value="none">none · 不监控</option>
-                <option value="register">register · 仅登记</option>
-                <option value="scrape">scrape · 登记后刮削</option>
-              </select>
-            </Field>
+              <div className="sm:col-span-2">
+                <Field label="自动化级别">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {[
+                      { value: 'none', label: '不监控', hint: '只保留手动扫描' },
+                      { value: 'register', label: '仅登记', hint: '发现文件写入索引' },
+                      { value: 'scrape', label: '登记后刮削', hint: '自动抓取元数据' },
+                    ].map((option) => (
+                      <button
+                        key={option.value}
+                        onClick={() => setDraft({ ...draft, automation: option.value })}
+                        className={`rounded-xl border px-3 py-2 text-left transition-colors ${
+                          draft.automation === option.value
+                            ? 'border-indigo-400/50 bg-indigo-500/10'
+                            : 'border-line bg-tint hover:border-line-strong'
+                        }`}
+                      >
+                        <div className="text-[12px] font-medium text-ink">{option.label}</div>
+                        <div className="mt-0.5 text-[10.5px] text-ink-mute">{option.hint}</div>
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+              </div>
+            </div>
           </div>
-          <div className="mt-3 flex flex-wrap gap-4">
-            {(
-              [
-                ['auto_organize', '刮削后自动整理'],
-                ['write_nfo', '写 NFO'],
-                ['copy_resources', '复制海报/剧照'],
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="flex items-center gap-1.5 text-xs text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={draft[key]}
-                  onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })}
-                  className="accent-blue-600"
+
+          <div className="mb-5">
+            <SectionTitle>副作用</SectionTitle>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {(
+                [
+                  ['auto_organize', '刮削后自动整理', '命中模板立即落盘'],
+                  ['write_nfo', '写 NFO', '生成 Kodi 兼容元数据'],
+                  ['copy_resources', '复制海报 / 剧照', '随视频一同归档'],
+                ] as const
+              ).map(([key, label, hint]) => (
+                <label
+                  key={key}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 transition-colors ${
+                    draft[key] ? 'border-indigo-400/40 bg-indigo-500/[0.07]' : 'border-line'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={draft[key]}
+                    onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block text-[12px] font-medium text-ink">{label}</span>
+                    <span className="block text-[10.5px] text-ink-mute">{hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="mb-5">
+            <SectionTitle>识别规则</SectionTitle>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="跳过正则" hint="每行一条，命中文件名即跳过">
+                <textarea
+                  rows={3}
+                  value={draft.skip_patterns}
+                  onChange={(e) => setDraft({ ...draft, skip_patterns: e.target.value })}
+                  className="w-full resize-none font-mono text-[11px]"
                 />
-                {label}
-              </label>
-            ))}
+              </Field>
+              <Field label="预告片正则" hint="命中文件名不入库">
+                <input
+                  value={draft.trailer_pattern}
+                  onChange={(e) => setDraft({ ...draft, trailer_pattern: e.target.value })}
+                  className="w-full font-mono text-[11px]"
+                />
+              </Field>
+              <Field label="最小文件体积" hint="字节，0 表示不限制">
+                <input
+                  type="number"
+                  value={draft.min_file_size}
+                  onChange={(e) => setDraft({ ...draft, min_file_size: Number(e.target.value) })}
+                  className="w-full"
+                />
+              </Field>
+            </div>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            <Field label="跳过正则" hint="每行一条，命中文件名即跳过">
-              <textarea
-                rows={3}
-                value={draft.skip_patterns}
-                onChange={(e) => setDraft({ ...draft, skip_patterns: e.target.value })}
-                className="w-full resize-none font-mono text-[11px]"
-              />
-            </Field>
-            <Field label="预告片正则" hint="命中文件名不入库">
-              <input
-                value={draft.trailer_pattern}
-                onChange={(e) => setDraft({ ...draft, trailer_pattern: e.target.value })}
-                className="w-full font-mono text-[11px]"
-              />
-            </Field>
+
+          <div>
+            <SectionTitle right={<Badge tone="blue">JSON</Badge>}>路径模板</SectionTitle>
+            <textarea
+              rows={5}
+              value={draft.templates}
+              onChange={(e) => setDraft({ ...draft, templates: e.target.value })}
+              className="w-full resize-none font-mono text-[11px] leading-5"
+            />
+            <p className="mt-2 text-[11px] leading-5 text-ink-mute">
+              占位符：{'{number}'} {'{title}'} {'{actor}'} {'{studio}'} {'{year}'} {'{cd?}'}{' '}
+              {'{sub?}'} {'{definition}'} {'{mosaic?}'}。整理目标必须位于库根目录内。
+            </p>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            <Field label="最小文件体积" hint="字节，0 关闭">
-              <input
-                type="number"
-                value={draft.min_file_size}
-                onChange={(e) => setDraft({ ...draft, min_file_size: Number(e.target.value) })}
-                className="w-full"
-              />
-            </Field>
-            <Field label="路径模板" hint="JSON：video/nfo/poster/fanart/thumb">
-              <textarea
-                rows={3}
-                value={draft.templates}
-                onChange={(e) => setDraft({ ...draft, templates: e.target.value })}
-                className="w-full resize-none font-mono text-[11px]"
-              />
-            </Field>
-          </div>
-          <p className="mt-2 text-[11px] text-slate-500">
-            占位符：{'{number} {'}
-            {'{title}'} {'{actor}'} {'{studio}'} {'{year}'} {'{cd?}'} {'{sub?}'} {'{definition}'}{' '}
-            {'{mosaic?}'}。整理目标必须位于库根目录内。
-          </p>
         </Modal>
       )}
 
@@ -338,20 +441,35 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
             </>
           }
         >
-          <SectionTitle>{browsePath || '安全目录根'}</SectionTitle>
-          <div className="max-h-72 overflow-y-auto rounded border border-slate-800">
+          <div className="mb-2 flex items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => void browse(parentPath(browsePath))}
+              disabled={!browsePath || browsePath === '/'}
+            >
+              <ArrowUp size={12} /> 上一级
+            </Button>
+            <span className="min-w-0 flex-1 truncate rounded-lg border border-line bg-canvas/40 px-2.5 py-1 font-mono text-[11px] text-ink-soft">
+              {browsePath || '安全目录根'}
+            </span>
+          </div>
+          <div className="max-h-72 overflow-y-auto rounded-xl border border-line">
             {entries.map((entry) => (
               <button
                 key={entry.path}
-                className="block w-full border-b border-slate-800/70 px-2 py-1.5 text-left font-mono text-xs text-slate-300 hover:bg-slate-800/60"
+                className="flex w-full items-center gap-2 border-b border-line/60 px-3 py-2 text-left font-mono text-[12px] text-ink-soft transition-colors last:border-0 hover:bg-tint-strong hover:text-ink"
                 onClick={() => void browse(entry.path)}
               >
-                {entry.name}/
+                <FolderOpen size={13} className="text-accent-ink/80" />
+                <span className="truncate">{entry.name}/</span>
               </button>
             ))}
             {entries.length === 0 && (
-              <div className="px-2 py-4 text-center text-slate-600">没有子目录</div>
+              <div className="px-3 py-8 text-center text-[12px] text-ink-mute">没有子目录</div>
             )}
+          </div>
+          <div className="mt-2 flex items-center gap-2 text-[11px] text-ink-mute">
+            <Sparkles size={12} /> 仅显示目录，当前目录可被直接选择。
           </div>
         </Modal>
       )}
