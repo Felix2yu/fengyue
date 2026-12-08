@@ -90,6 +90,14 @@ func (r *CDPRenderer) renderWithWebSocket(ctx context.Context, wsURL, pageURL st
 			defer cancel()
 			_, _ = s.callWithSession(closeCtx, "Target.closeTarget", map[string]any{"targetId": target.TargetID}, "")
 		}()
+	} else {
+		// 页面级端点（HTTP /json/new 返回的标签页）不会随 WebSocket 断开自动关闭，
+		// 显式关闭，避免长期运行堆积标签页。
+		defer func() {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, _ = s.callWithSession(closeCtx, "Page.close", nil, s.sessionID)
+		}()
 	}
 	if _, err := s.call(ctx, "Page.enable", nil); err != nil {
 		return "", err
