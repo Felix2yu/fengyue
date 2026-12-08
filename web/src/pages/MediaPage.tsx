@@ -190,7 +190,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
             </thead>
             <tbody>
               {data.map((file) => (
-                <tr key={file.id} className={selected.has(file.id) ? 'bg-indigo-500/[0.06]' : ''}>
+                <tr key={file.id} className={selected.has(file.id) ? 'is-selected' : ''}>
                   <td>
                     <input
                       type="checkbox"
@@ -221,7 +221,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
                     {file.path}
                   </td>
                   <td>
-                    <Badge tone={file.definition === '2160p' ? 'violet' : 'slate'}>
+                    <Badge tone={file.definition === '2160p' ? 'blue' : 'slate'}>
                       {file.definition || '-'}
                     </Badge>
                   </td>

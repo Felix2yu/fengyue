@@ -142,18 +142,16 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
             <Empty text="还没有订阅源，添加一个 RSS / Atom 地址开始发现" icon={<Rss size={20} />} />
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fit,minmax(320px,1fr))]">
+          <div className="entity-list">
             {feeds.map((feed) => (
-              <div key={feed.id} className="panel group flex flex-col p-4">
-                <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500/20 to-rose-500/10 text-amber-ink">
+              <div key={feed.id} className="entity-row">
+                <div className="entity-row__head">
+                  <span className="entity-icon">
                     <Rss size={17} />
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[14px] font-semibold text-ink">
-                        {feed.name}
-                      </span>
+                  <div className="entity-main">
+                    <div className="entity-title">
+                      <span>{feed.name}</span>
                       <Badge dot tone={feed.enabled ? 'green' : 'slate'}>
                         {feed.enabled ? '启用' : '停用'}
                       </Badge>
@@ -162,7 +160,7 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
                       href={feed.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="mt-1 flex items-center gap-1 text-[11px] text-ink-mute transition-colors hover:text-accent-ink"
+                      className="entity-meta mt-1 flex items-center gap-1 hover:text-accent-ink"
                       title={feed.url}
                     >
                       <span className="min-w-0 truncate font-mono">{feed.url}</span>
@@ -171,7 +169,7 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-1.5">
+                <div className="entity-tags">
                   <Badge tone={contentTypeTone(feed.content_type)}>
                     {contentTypeLabel[feed.content_type] ?? feed.content_type}
                   </Badge>
@@ -181,10 +179,10 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
                   </Badge>
                 </div>
 
-                <div className="mt-3 flex items-center gap-1 border-t border-line/60 pt-3 text-[11px] text-ink-mute">
+                <div className="entity-foot">
                   最近拉取
                   <span className="text-ink-soft">{shortTime(feed.last_fetch)}</span>
-                  <div className="ml-auto flex items-center gap-1">
+                  <div className="entity-foot__actions">
                     <Button
                       size="sm"
                       variant="primary"

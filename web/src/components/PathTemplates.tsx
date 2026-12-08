@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, RotateCcw, Wand2 } from 'lucide-react';
+import { AlertTriangle, Braces, RotateCcw } from 'lucide-react';
 import {
   renderTemplate,
   sampleFields,
@@ -141,7 +141,7 @@ export function PathTemplates({
               key={variable.name}
               type="button"
               onClick={() => insert(`{${variable.name}}`)}
-              className="flex items-start gap-2 rounded-lg border border-line/70 bg-tint px-2 py-1.5 text-left transition-colors hover:border-indigo-400/40 hover:bg-indigo-500/[0.06]"
+              className="flex items-start gap-2 rounded-lg border border-line bg-tint px-2 py-1.5 text-left transition-colors hover:border-line-strong hover:bg-tint-strong"
               title={`插入 {${variable.name}}`}
             >
               <code className="shrink-0 rounded bg-canvas/60 px-1 font-mono text-[10.5px] text-accent-ink">
@@ -158,8 +158,8 @@ export function PathTemplates({
           ))}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <Badge tone="violet">
-            <Wand2 size={9} /> 常用组合
+          <Badge>
+            <Braces size={9} /> 常用组合
           </Badge>
           <Button
             size="sm"

@@ -4,8 +4,8 @@
   "description": "本地影片元数据抓取、整理与媒体库管理",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#070b13",
-  "theme_color": "#070b13",
+  "background_color": "#171713",
+  "theme_color": "#171713",
   "icons": [
     {
       "src": "/brand/icon-192.png",

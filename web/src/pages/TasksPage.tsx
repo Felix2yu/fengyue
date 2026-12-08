@@ -158,10 +158,8 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageToolbar>
-        <span className="flex items-center gap-2 rounded-lg border border-line bg-tint px-2.5 py-1.5 text-[11px] text-ink-mute">
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${paused ? 'bg-amber-400' : 'animate-pulse bg-emerald-400'}`}
-          />
+        <span className="status-pill">
+          <span className={`status-dot ${paused ? 'status-dot--paused' : ''}`} />
           {paused ? 'Worker 已暂停' : '实时刷新中'}
         </span>
         <select
@@ -279,7 +277,7 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
               {tasks.map((task) => (
                 <tr
                   key={task.id}
-                  className={`cursor-pointer ${selected.has(task.id) ? 'bg-indigo-500/[0.06]' : ''}`}
+                  className={`cursor-pointer ${selected.has(task.id) ? 'is-selected' : ''}`}
                   onClick={() => setDetail(task)}
                 >
                   <td onClick={(e) => e.stopPropagation()}>

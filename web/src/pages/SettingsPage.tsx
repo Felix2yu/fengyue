@@ -9,7 +9,6 @@ import {
   Save,
   Server,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { api, type Settings, type Source } from '../api';
@@ -180,8 +179,8 @@ export default function SettingsPage({
             <SectionTitle>运行状态</SectionTitle>
             <div className="flex flex-col gap-3">
               <div className="flex items-center gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/12 text-accent-ink">
-                  <Sparkles size={16} />
+                <span className="entity-icon">
+                  <Database size={16} />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] text-ink-mute">版本</div>
@@ -191,7 +190,7 @@ export default function SettingsPage({
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/12 text-amber-ink">
+                <span className="entity-icon">
                   <KeyRound size={16} />
                 </span>
                 <div className="min-w-0 flex-1">
@@ -200,12 +199,12 @@ export default function SettingsPage({
                     <Badge dot tone={auth?.auth_enabled ? 'green' : 'rose'}>
                       {auth?.auth_enabled ? '已启用' : '已关闭'}
                     </Badge>
-                    {auth?.image_token_enabled && <Badge tone="violet">图片令牌</Badge>}
+                    {auth?.image_token_enabled && <Badge>图片令牌</Badge>}
                   </div>
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/12 text-cyan-ink">
+                <span className="entity-icon">
                   <Server size={16} />
                 </span>
                 <div className="min-w-0 flex-1">
@@ -455,7 +454,7 @@ export default function SettingsPage({
         <section className="panel p-5">
           <SectionTitle right={<Badge tone="rose">不可撤销</Badge>}>维护</SectionTitle>
           <div className="flex flex-wrap items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/10 text-rose-ink">
+            <span className="entity-icon">
               <Trash2 size={17} />
             </span>
             <div className="min-w-0 flex-1">

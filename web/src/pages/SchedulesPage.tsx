@@ -79,7 +79,7 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageToolbar>
         <span className="flex items-center gap-2 text-[12.5px] text-ink-soft">
-          <CalendarClock size={15} className="text-violet-ink" />
+          <CalendarClock size={15} className="text-accent-ink" />
           <span className="font-semibold text-ink">{items.length}</span> 条定时计划
         </span>
         <span className="hidden text-[11px] text-ink-mute sm:inline">
@@ -112,25 +112,23 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
             />
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fit,minmax(320px,1fr))]">
+          <div className="entity-list">
             {items.map((sc) => (
-              <div key={sc.id} className="panel flex flex-col p-4">
-                <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500/20 to-indigo-500/10 text-violet-ink">
+              <div key={sc.id} className="entity-row">
+                <div className="entity-row__head">
+                  <span className="entity-icon">
                     <CalendarClock size={17} />
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[14px] font-semibold text-ink">{sc.name}</span>
+                  <div className="entity-main">
+                    <div className="entity-title">
+                      <span>{sc.name}</span>
                       <Badge dot tone={sc.enabled ? 'green' : 'slate'}>
                         {sc.enabled ? '启用' : '停用'}
                       </Badge>
                     </div>
-                    <div className="mt-1 text-[11px] text-ink-mute">
-                      {taskTypeLabel[sc.task_type] ?? sc.task_type}
-                    </div>
+                    <div className="entity-sub">{taskTypeLabel[sc.task_type] ?? sc.task_type}</div>
                   </div>
-                  <div className="flex gap-1">
+                  <div className="entity-actions">
                     <IconButton
                       title="编辑"
                       onClick={() => {
@@ -170,14 +168,12 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
                   </div>
                 </div>
 
-                <div className="mt-3 rounded-xl border border-line/60 bg-canvas/40 px-3 py-2">
-                  <div className="text-[10px] tracking-wide text-ink-mute uppercase">
-                    Cron 表达式
-                  </div>
-                  <div className="mt-0.5 font-mono text-[13px] text-accent-ink">{sc.cron}</div>
+                <div className="cron-box">
+                  <div className="cron-box__label">Cron 表达式</div>
+                  <div className="cron-box__value">{sc.cron}</div>
                 </div>
 
-                <div className="mt-3 grid grid-cols-2 gap-3 text-[11px]">
+                <div className="grid grid-cols-2 gap-3 text-[11px]">
                   <div>
                     <div className="text-ink-mute">下次运行</div>
                     <div className="mt-0.5 text-ink-soft">{shortTime(sc.next_run)}</div>
@@ -188,30 +184,32 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
                   </div>
                 </div>
 
-                <div className="mt-3 flex items-center gap-2 border-t border-line/60 pt-3">
+                <div className="entity-foot">
                   <span
                     className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-ink-mute"
                     title={JSON.stringify(sc.payload ?? {})}
                   >
                     {JSON.stringify(sc.payload ?? {})}
                   </span>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={async () => {
-                      try {
-                        const res = await api<{ task_id: number }>(
-                          `/api/schedules/${sc.id}/trigger`,
-                          { method: 'POST' },
-                        );
-                        notify(`任务 #${res.task_id} 已入队`);
-                      } catch (err) {
-                        notify((err as Error).message);
-                      }
-                    }}
-                  >
-                    <Play size={12} /> 立即运行
-                  </Button>
+                  <div className="entity-foot__actions">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={async () => {
+                        try {
+                          const res = await api<{ task_id: number }>(
+                            `/api/schedules/${sc.id}/trigger`,
+                            { method: 'POST' },
+                          );
+                          notify(`任务 #${res.task_id} 已入队`);
+                        } catch (err) {
+                          notify((err as Error).message);
+                        }
+                      }}
+                    >
+                      <Play size={12} /> 立即运行
+                    </Button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -266,11 +264,7 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
                   <button
                     key={preset.cron}
                     onClick={() => setDraft({ ...draft, cron: preset.cron })}
-                    className={`rounded-lg border px-2 py-1 text-[11px] transition-colors ${
-                      draft.cron === preset.cron
-                        ? 'border-indigo-400/40 bg-indigo-500/10 text-accent-ink'
-                        : 'border-line text-ink-mute hover:border-line-strong hover:text-ink'
-                    }`}
+                    className={`chip ${draft.cron === preset.cron ? 'chip--active' : ''}`}
                   >
                     {preset.label}
                   </button>

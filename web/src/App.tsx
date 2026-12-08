@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ListPlus, Menu, Sparkles, X } from 'lucide-react';
+import { Check, KeyRound, ListPlus, Menu, X } from 'lucide-react';
 import { ApiError, api } from './api';
 import { BatchImportModal } from './components/BatchImport';
 import { ThemePicker } from './components/ThemePicker';
@@ -23,7 +23,7 @@ function BrandMark({ size = 34 }: { size?: number }) {
       height={size}
       alt=""
       draggable={false}
-      className="shrink-0 select-none drop-shadow-[0_8px_20px_rgb(0_0_0/0.45)]"
+      className="brand-mark shrink-0 select-none"
     />
   );
 }
@@ -33,10 +33,8 @@ function Brand({ compact = false }: { compact?: boolean }) {
     <div className="flex items-center gap-2.5">
       <BrandMark size={compact ? 30 : 34} />
       <div className="min-w-0">
-        <div className="text-[15px] leading-none font-semibold tracking-wide text-ink">风月</div>
-        <div className="mt-1 text-[10px] leading-none tracking-[0.18em] text-ink-mute uppercase">
-          Fengyue
-        </div>
+        <div className="brand-name">风月</div>
+        <div className="brand-sub mt-1">Fengyue</div>
       </div>
     </div>
   );
@@ -133,11 +131,9 @@ export default function App() {
 
   if (needsLogin) {
     return (
-      <div className="relative flex h-full items-center justify-center overflow-hidden bg-canvas px-4">
-        <div className="pointer-events-none absolute -top-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-indigo-500/20 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-40 right-0 h-80 w-80 rounded-full bg-violet-500/10 blur-3xl" />
+      <div className="flex h-full items-center justify-center bg-canvas px-4">
         <form
-          className="panel animate-[fade-up_0.25s_ease-out] relative w-full max-w-sm p-7"
+          className="panel animate-fade-up w-full max-w-sm p-7"
           onSubmit={async (e) => {
             e.preventDefault();
             setLoginError('');
@@ -156,10 +152,10 @@ export default function App() {
           }}
         >
           <div className="mb-6 flex flex-col items-center gap-3 text-center">
-            <BrandMark size={44} />
+            <BrandMark size={42} />
             <div>
-              <h1 className="text-lg font-semibold text-ink">登录风月</h1>
-              <p className="mt-1 text-[12px] leading-5 text-ink-mute">
+              <h1 className="brand-name text-lg">登录风月</h1>
+              <p className="mt-2 text-[12px] leading-5 text-ink-mute">
                 令牌在容器首次启动时打印到{' '}
                 <code className="rounded bg-tint-strong px-1 py-0.5 font-mono text-[11px]">
                   docker logs fengyue
@@ -177,13 +173,8 @@ export default function App() {
             autoFocus
           />
           {loginError && <div className="mt-2 text-[12px] text-rose-ink">{loginError}</div>}
-          <Button
-            type="submit"
-            variant="primary"
-            className="mt-4 w-full justify-center py-2"
-            disabled={loggingIn}
-          >
-            {loggingIn ? <Spinner /> : <Sparkles size={14} />} 登录
+          <Button type="submit" variant="primary" className="mt-4 w-full" disabled={loggingIn}>
+            {loggingIn ? <Spinner /> : <KeyRound size={14} />} 登录
           </Button>
         </form>
       </div>
@@ -197,23 +188,12 @@ export default function App() {
       <button
         key={item.id}
         onClick={onSelect}
-        className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors ${
-          active ? 'bg-tint-strong text-ink' : 'text-ink-soft hover:bg-tint-strong hover:text-ink'
-        }`}
+        aria-current={active ? 'page' : undefined}
+        className={`nav-item ${active ? 'nav-item--active' : ''}`}
       >
-        {active && (
-          <span className="absolute top-1/2 left-0 h-5 w-[2.5px] -translate-y-1/2 rounded-full bg-gradient-to-b from-indigo-400 to-violet-500" />
-        )}
-        <Icon
-          size={17}
-          className={active ? 'text-accent-ink' : 'text-ink-mute group-hover:text-ink-soft'}
-        />
-        <span className="flex-1 text-[13px] font-medium">{item.label}</span>
-        {item.id === 'tasks' && pending > 0 && (
-          <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink tabular-nums">
-            {pending}
-          </span>
-        )}
+        <Icon size={17} className="nav-item__icon" />
+        <span className="nav-item__label">{item.label}</span>
+        {item.id === 'tasks' && pending > 0 && <span className="nav-count">{pending}</span>}
       </button>
     );
   };
@@ -226,29 +206,23 @@ export default function App() {
       <nav className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-3 py-2">
         {navGroups.map((group) => (
           <div key={group.title}>
-            <div className="mb-1.5 px-3 text-[10px] font-semibold tracking-[0.16em] text-ink-mute uppercase">
-              {group.title}
-            </div>
+            <div className="nav-group-label mb-1.5 px-3">{group.title}</div>
             <div className="flex flex-col gap-0.5">
               {group.items.map((item) => navLink(item, () => navigate(item.id)))}
             </div>
           </div>
         ))}
       </nav>
-      <div className="flex flex-col gap-2 border-t border-line/70 px-3 py-3">
+      <div className="flex flex-col gap-2 border-t border-line px-3 py-3">
         <div className="flex items-center gap-2 px-1">
-          <span className="pl-1 text-[10px] font-semibold tracking-[0.14em] text-ink-mute uppercase">
-            外观
-          </span>
+          <span className="nav-group-label pl-1">外观</span>
           <div className="ml-auto">
             <ThemePicker mode={themeMode} onChange={setThemeMode} compact />
           </div>
         </div>
         {navLink(settingsItem, () => navigate(settingsItem.id))}
         <div className="flex items-center gap-2 px-3 py-1 text-[10px] text-ink-mute">
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${running > 0 ? 'animate-pulse bg-emerald-400' : 'bg-emerald-500/60'}`}
-          />
+          <span className={`status-dot ${running > 0 ? '' : 'status-dot--idle'}`} />
           {running > 0 ? `${running} 个任务运行中` : '服务运行正常'}
           <span className="ml-auto font-mono">v0.1.0</span>
         </div>
@@ -258,19 +232,14 @@ export default function App() {
 
   return (
     <div className="flex h-full overflow-hidden">
-      <aside className="hidden w-[232px] shrink-0 flex-col border-r border-line/70 bg-surface/45 backdrop-blur-xl lg:flex">
-        {sidebar}
-      </aside>
+      <aside className="sidebar-rail hidden w-[232px] shrink-0 flex-col lg:flex">{sidebar}</aside>
 
       {sidebarOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
-          <div
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            onClick={() => setSidebarOpen(false)}
-          />
-          <aside className="animate-[fade-up_0.2s_ease-out] relative flex h-full w-[248px] flex-col border-r border-line bg-surface shadow-2xl">
+          <div className="overlay__backdrop" onClick={() => setSidebarOpen(false)} aria-hidden />
+          <aside className="sidebar-drawer animate-fade-up relative flex h-full w-[248px] flex-col">
             <button
-              className="absolute top-4 right-4 rounded-lg p-1.5 text-ink-mute hover:bg-tint-strong hover:text-ink"
+              className="icon-btn absolute top-4 right-4"
               onClick={() => setSidebarOpen(false)}
               aria-label="关闭导航"
             >
@@ -282,25 +251,23 @@ export default function App() {
       )}
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 shrink-0 items-center gap-3 border-b border-line/70 bg-canvas/55 px-4 backdrop-blur-xl lg:px-7">
+        <header className="app-header flex h-16 shrink-0 items-center gap-3 px-4 lg:px-7">
           <button
-            className="rounded-lg border border-line p-2 text-ink-soft hover:bg-tint-strong lg:hidden"
+            className="icon-btn lg:hidden"
             onClick={() => setSidebarOpen(true)}
             aria-label="打开导航"
           >
             <Menu size={16} />
           </button>
           <div className="min-w-0">
-            <h1 className="truncate text-[16px] leading-tight font-semibold tracking-tight text-ink">
-              {current.label}
-            </h1>
+            <h1 className="app-title truncate">{current.label}</h1>
             <p className="mt-0.5 hidden truncate text-[11px] text-ink-mute sm:block">
               {current.description}
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <div className="hidden items-center gap-2 rounded-full border border-line bg-tint px-3 py-1.5 text-[11px] text-ink-mute md:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <div className="status-pill hidden md:flex">
+              <span className="status-dot" />
               本地运行
               {running > 0 && (
                 <>
@@ -333,16 +300,13 @@ export default function App() {
       {quick && <BatchImportModal notify={notify} onClose={() => setQuick(false)} />}
 
       {toast && (
-        <div
-          key={toast.id}
-          className="animate-[toast-in_0.22s_cubic-bezier(0.22,1,0.36,1)] fixed right-5 bottom-5 z-[60] flex max-w-sm items-start gap-2.5 rounded-xl border border-line-strong bg-elevated/95 px-4 py-3 text-[12.5px] text-ink shadow-2xl backdrop-blur-xl"
-        >
-          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 text-accent-ink">
-            <Sparkles size={12} />
+        <div key={toast.id} className="toast animate-toast-in fixed right-5 bottom-5 z-[60]">
+          <span className="toast__icon">
+            <Check size={12} />
           </span>
-          <span className="leading-5">{toast.text}</span>
+          <span className="min-w-0 flex-1 leading-5">{toast.text}</span>
           <button
-            className="ml-1 mt-0.5 text-ink-mute transition-colors hover:text-ink"
+            className="text-ink-mute transition-colors hover:text-ink"
             onClick={() => setToast(null)}
             aria-label="关闭提示"
           >

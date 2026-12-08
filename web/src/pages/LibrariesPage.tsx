@@ -3,11 +3,11 @@ import {
   AlertTriangle,
   ArrowUp,
   FolderOpen,
+  Info,
   Library as LibraryIcon,
   Pencil,
   Plus,
   RefreshCw,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { api, automationLabel, type Library, type Settings } from '../api';
@@ -192,31 +192,27 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
             />
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fit,minmax(320px,1fr))]">
+          <div className="entity-list">
             {libs.map((lib) => (
-              <div key={lib.id} className="panel group flex flex-col p-4">
-                <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/20 to-violet-500/10 text-accent-ink">
+              <div key={lib.id} className="entity-row">
+                <div className="entity-row__head">
+                  <span className="entity-icon">
                     <FolderOpen size={18} />
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] font-semibold text-ink">{lib.name}</div>
-                    <div
-                      className="mt-1 truncate font-mono text-[11px] text-ink-mute"
-                      title={lib.root_path}
-                    >
+                  <div className="entity-main">
+                    <div className="entity-title">
+                      <span>{lib.name}</span>
+                    </div>
+                    <div className="entity-meta" title={lib.root_path}>
                       {lib.root_path}
                     </div>
                     {lib.target_root && (
-                      <div
-                        className="mt-1 truncate font-mono text-[11px] text-ink-mute"
-                        title={lib.target_root}
-                      >
+                      <div className="entity-sub" title={lib.target_root}>
                         整理至 {lib.target_root}
                       </div>
                     )}
                   </div>
-                  <div className="flex gap-1 opacity-70 transition-opacity group-hover:opacity-100">
+                  <div className="entity-actions">
                     <IconButton title="编辑" onClick={() => openEditor(lib)}>
                       <Pencil size={13} />
                     </IconButton>
@@ -259,18 +255,18 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-1.5">
+                <div className="entity-tags">
                   <Badge tone="blue" dot>
                     {automationLabel(lib.automation)}
                   </Badge>
                   <Badge>{moveModeLabels[lib.move_mode] ?? lib.move_mode}</Badge>
                   {lib.auto_organize && <Badge tone="green">自动整理</Badge>}
-                  {lib.write_nfo && <Badge tone="violet">写 NFO</Badge>}
-                  {lib.copy_resources && <Badge tone="violet">复制图片</Badge>}
+                  {lib.write_nfo && <Badge>写 NFO</Badge>}
+                  {lib.copy_resources && <Badge>复制图片</Badge>}
                 </div>
 
                 {lib.warnings?.length ? (
-                  <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] leading-4 text-amber-ink">
+                  <div className="warning-note">
                     <AlertTriangle size={12} className="mt-0.5 shrink-0" />
                     <span className="min-w-0">
                       {lib.warnings.map((warning) => (
@@ -282,46 +278,42 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                   </div>
                 ) : null}
 
-                <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-line/60 bg-canvas/30 px-3 py-2.5 text-center">
-                  <div>
-                    <div className="text-[15px] font-semibold text-ink tabular-nums">
-                      {lib.file_count ?? 0}
-                    </div>
-                    <div className="text-[10px] text-ink-mute">已登记文件</div>
+                <div className="entity-stats">
+                  <div className="entity-stat">
+                    <div className="entity-stat__value">{lib.file_count ?? 0}</div>
+                    <div className="entity-stat__label">已登记文件</div>
                   </div>
-                  <div>
-                    <div className="text-[15px] font-semibold text-ink tabular-nums">
-                      {lib.metadata_count ?? 0}
-                    </div>
-                    <div className="text-[10px] text-ink-mute">关联条目</div>
+                  <div className="entity-stat">
+                    <div className="entity-stat__value">{lib.metadata_count ?? 0}</div>
+                    <div className="entity-stat__label">关联条目</div>
                   </div>
-                  <div>
-                    <div className="text-[15px] font-semibold text-ink tabular-nums">
+                  <div className="entity-stat">
+                    <div className="entity-stat__value">
                       {lib.min_file_size > 0 ? `${Math.round(lib.min_file_size / 1048576)}M` : '关'}
                     </div>
-                    <div className="text-[10px] text-ink-mute">最小体积</div>
+                    <div className="entity-stat__label">最小体积</div>
                   </div>
                 </div>
 
-                <div className="mt-3 flex items-center justify-between">
-                  <span className="text-[11px] text-ink-mute">
-                    {lib.trailer_pattern ? '已配置预告片过滤' : '未配置预告片过滤'}
-                  </span>
-                  <Button
-                    onClick={async () => {
-                      try {
-                        const res = await api<{ task_id: number }>(
-                          `/api/libraries/${lib.id}/scan`,
-                          { method: 'POST' },
-                        );
-                        notify(`扫描任务 #${res.task_id} 已入队`);
-                      } catch (err) {
-                        notify((err as Error).message);
-                      }
-                    }}
-                  >
-                    <RefreshCw size={13} /> 扫描
-                  </Button>
+                <div className="entity-foot">
+                  <span>{lib.trailer_pattern ? '已配置预告片过滤' : '未配置预告片过滤'}</span>
+                  <div className="entity-foot__actions">
+                    <Button
+                      onClick={async () => {
+                        try {
+                          const res = await api<{ task_id: number }>(
+                            `/api/libraries/${lib.id}/scan`,
+                            { method: 'POST' },
+                          );
+                          notify(`扫描任务 #${res.task_id} 已入队`);
+                        } catch (err) {
+                          notify((err as Error).message);
+                        }
+                      }}
+                    >
+                      <RefreshCw size={13} /> 扫描
+                    </Button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -406,11 +398,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                       <button
                         key={option.value}
                         onClick={() => setDraft({ ...draft, automation: option.value })}
-                        className={`rounded-xl border px-3 py-2 text-left transition-colors ${
-                          draft.automation === option.value
-                            ? 'border-indigo-400/50 bg-indigo-500/10'
-                            : 'border-line bg-tint hover:border-line-strong'
-                        }`}
+                        className={`choice ${draft.automation === option.value ? 'choice--active' : ''}`}
                       >
                         <div className="text-[12px] font-medium text-ink">{option.label}</div>
                         <div className="mt-0.5 text-[10.5px] text-ink-mute">{option.hint}</div>
@@ -434,9 +422,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
               ).map(([key, label, hint]) => (
                 <label
                   key={key}
-                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 transition-colors ${
-                    draft[key] ? 'border-indigo-400/40 bg-indigo-500/[0.07]' : 'border-line'
-                  }`}
+                  className={`choice flex cursor-pointer items-start gap-2.5 ${draft[key] ? 'choice--active' : ''}`}
                 >
                   <input
                     type="checkbox"
@@ -561,7 +547,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
             )}
           </div>
           <div className="mt-2 flex items-center gap-2 text-[11px] text-ink-mute">
-            <Sparkles size={12} /> 仅显示目录，当前目录可被直接选择。
+            <Info size={12} /> 仅显示目录，当前目录可被直接选择。
           </div>
         </Modal>
       )}

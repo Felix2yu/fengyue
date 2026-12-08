@@ -470,9 +470,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                 <button
                   key={item.id}
                   onClick={() => (selectMode ? togglePick(item.id) : setSelected(item.id))}
-                  className={`group overflow-hidden rounded-2xl border bg-tint text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-400/40 hover:shadow-[0_18px_40px_-24px_rgb(0_0_0/0.9)] ${
-                    isPicked ? 'border-indigo-400/70 ring-2 ring-indigo-500/30' : 'border-line/70'
-                  }`}
+                  className={`poster-card ${isPicked ? 'poster-card--picked' : ''}`}
                 >
                   <div className="poster-fallback relative aspect-[3/4] w-full overflow-hidden">
                     <div className="flex h-full items-center justify-center text-ink-mute/65">
@@ -507,19 +505,15 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                     )}
                     {selectMode && (
                       <span
-                        className={`absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-md border backdrop-blur-sm ${
-                          isPicked
-                            ? 'border-indigo-300 bg-indigo-500 text-white'
-                            : 'border-white/60 bg-black/30 text-transparent'
+                        className={`poster-check absolute top-2 right-2 ${
+                          isPicked ? 'poster-check--on' : ''
                         }`}
                       >
                         <Check size={12} />
                       </span>
                     )}
                     <div className="absolute bottom-2 left-2.5 flex items-center gap-2">
-                      <span className="font-mono text-[12px] font-medium text-indigo-200">
-                        {item.number}
-                      </span>
+                      <span className="poster-number text-[12px] font-medium">{item.number}</span>
                       {item.release_date && (
                         <span className="text-[10px] text-white/75">{item.release_date}</span>
                       )}
@@ -559,7 +553,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                   <tr
                     key={item.id}
                     onClick={() => (selectMode ? togglePick(item.id) : setSelected(item.id))}
-                    className={`cursor-pointer ${picked.has(item.id) ? 'bg-indigo-500/[0.06]' : ''}`}
+                    className={`cursor-pointer ${picked.has(item.id) ? 'is-selected' : ''}`}
                   >
                     {selectMode && (
                       <td>
@@ -716,7 +710,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                   </Badge>
                 )}
                 {score.map(([site, value]) => (
-                  <Badge key={site} tone="violet">
+                  <Badge key={site} tone="amber">
                     {site} {String(value)}
                   </Badge>
                 ))}

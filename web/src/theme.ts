@@ -29,7 +29,7 @@ export function applyTheme(mode: ThemeMode) {
   root.style.colorScheme = theme;
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', theme === 'dark' ? '#070b13' : '#f3f5fa');
+    ?.setAttribute('content', theme === 'dark' ? '#171713' : '#f2efe7');
 }
 
 export function useThemeMode() {

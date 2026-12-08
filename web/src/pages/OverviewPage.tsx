@@ -9,12 +9,12 @@ import {
   Heart,
   Library,
   ListChecks,
+  Monitor,
   Play,
   RefreshCw,
   Rss,
   Search,
   ShieldCheck,
-  Sparkles,
   TriangleAlert,
 } from 'lucide-react';
 import { api, imageUrl, shortTime, type Metadata, type Page, type TaskItem } from '../api';
@@ -162,7 +162,6 @@ export default function OverviewPage({
     value: number;
     hint: string;
     icon: typeof Clapperboard;
-    tone: string;
     tab: Tab;
   }[] = [
     {
@@ -171,7 +170,6 @@ export default function OverviewPage({
       value: stats.metadata,
       hint: `${stats.favorites} 条已收藏`,
       icon: Clapperboard,
-      tone: 'from-indigo-500/20 to-indigo-500/5 text-accent-ink',
       tab: 'metadata',
     },
     {
@@ -180,7 +178,6 @@ export default function OverviewPage({
       value: stats.media,
       hint: '已登记的视频索引',
       icon: FolderTree,
-      tone: 'from-cyan-500/20 to-cyan-500/5 text-cyan-ink',
       tab: 'media',
     },
     {
@@ -189,7 +186,6 @@ export default function OverviewPage({
       value: stats.libraries,
       hint: '受监控的目录',
       icon: Library,
-      tone: 'from-emerald-500/20 to-emerald-500/5 text-emerald-ink',
       tab: 'libraries',
     },
     {
@@ -198,7 +194,6 @@ export default function OverviewPage({
       value: stats.pending,
       hint: `${stats.running} 个正在运行`,
       icon: ListChecks,
-      tone: 'from-amber-500/20 to-amber-500/5 text-amber-ink',
       tab: 'tasks',
     },
     {
@@ -207,7 +202,6 @@ export default function OverviewPage({
       value: stats.failed,
       hint: stats.failed > 0 ? '需要人工处理' : '暂无异常',
       icon: TriangleAlert,
-      tone: 'from-rose-500/20 to-rose-500/5 text-rose-ink',
       tab: 'tasks',
     },
     {
@@ -216,7 +210,6 @@ export default function OverviewPage({
       value: stats.feeds,
       hint: `${stats.schedules} 条定时计划`,
       icon: Rss,
-      tone: 'from-violet-500/20 to-violet-500/5 text-violet-ink',
       tab: 'feeds',
     },
   ];
@@ -226,7 +219,7 @@ export default function OverviewPage({
       {
         label: '快速刮削',
         hint: '输入番号立即入队',
-        icon: Sparkles,
+        icon: Search,
         onClick: () => document.getElementById('scrape-input')?.focus(),
       },
       {
@@ -259,80 +252,60 @@ export default function OverviewPage({
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto pr-0.5 pb-2">
-      <section className="panel relative shrink-0 overflow-hidden p-6 lg:p-8">
-        <div className="pointer-events-none absolute -top-32 right-[-6rem] h-72 w-72 rounded-full bg-indigo-500/20 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-violet-500/10 blur-3xl" />
-        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-indigo-400/25 bg-indigo-500/10 px-3 py-1 text-[11px] font-medium text-accent-ink">
-              <Sparkles size={12} /> 风月 · 影片元数据中心
-            </div>
-            <h2 className="text-[22px] font-semibold tracking-tight text-ink sm:text-2xl lg:text-[28px]">
-              让每一部影片都有完整档案
-            </h2>
-            <p className="mt-2 max-w-xl text-[13px] leading-6 text-ink-soft">
-              多来源抓取、字段择优、媒体库扫描与整理落盘，全部在本地 Docker
-              中完成。输入番号即可开始一次刮削。
-            </p>
+      <section className="hero-panel">
+        <div>
+          <div className="hero-panel__eyebrow">影片元数据中心</div>
+          <h2 className="hero-title">影片档案集中管理</h2>
+          <p className="hero-copy">
+            多来源抓取、字段择优、媒体库扫描与整理落盘，全部在本地 Docker 中完成。
+            输入番号即可开始一次刮削。
+          </p>
+        </div>
+        <div className="hero-form">
+          <div className="scrape-field">
+            <Search size={16} className="scrape-field__icon" />
+            <input
+              id="scrape-input"
+              value={scrapeNumber}
+              onChange={(e) => setScrapeNumber(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void scrape();
+              }}
+              placeholder="输入番号，例如 ABC-123"
+            />
+            <Button variant="primary" onClick={() => void scrape()} disabled={scraping}>
+              {scraping ? <Spinner /> : <Play size={13} />} 刮削
+            </Button>
           </div>
-          <div className="w-full max-w-md">
-            <div className="flex items-center gap-2 rounded-xl border border-line bg-canvas/60 p-1.5 focus-within:border-indigo-400/60 focus-within:ring-3 focus-within:ring-indigo-500/15">
-              <Search size={16} className="ml-2 shrink-0 text-ink-mute" />
-              <input
-                id="scrape-input"
-                value={scrapeNumber}
-                onChange={(e) => setScrapeNumber(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void scrape();
-                }}
-                placeholder="输入番号，例如 ABC-123"
-                className="min-w-0 flex-1 border-0 bg-transparent px-0 font-mono text-[13px] shadow-none focus:bg-transparent focus:shadow-none"
-              />
-              <Button variant="primary" onClick={() => void scrape()} disabled={scraping}>
-                {scraping ? <Spinner /> : <Sparkles size={14} />} 刮削
-              </Button>
-            </div>
-            <p className="mt-2 text-right text-[11px] text-ink-mute">
-              {syncedAt ? `数据同步于 ${syncedAt.toLocaleTimeString('zh-CN')}` : '正在同步…'}
-            </p>
-          </div>
+          <p className="hero-meta">
+            {syncedAt ? `数据同步于 ${syncedAt.toLocaleTimeString('zh-CN')}` : '正在同步…'}
+          </p>
         </div>
       </section>
 
-      <section className="grid shrink-0 grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <section className="metric-grid">
         {cards.map((card) => {
           const Icon = card.icon;
           return (
             <button
               key={card.key}
               onClick={() => onNavigate(card.tab)}
-              className="panel group flex flex-col gap-3 p-4 text-left transition-colors hover:border-line-strong"
+              className="metric"
+              title={card.hint}
             >
-              <div className="flex items-center justify-between">
-                <span
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br ${card.tone}`}
-                >
-                  <Icon size={17} />
-                </span>
-                <ArrowRight
-                  size={14}
-                  className="text-ink-mute/60 transition-all group-hover:translate-x-0.5 group-hover:text-ink-mute"
-                />
-              </div>
-              <div>
-                <div className="text-[22px] leading-none font-semibold tracking-tight text-ink tabular-nums">
-                  {loading ? '—' : card.value}
-                </div>
-                <div className="mt-1.5 text-[12px] font-medium text-ink-soft">{card.label}</div>
-                <div className="mt-0.5 text-[11px] text-ink-mute">{card.hint}</div>
-              </div>
+              <span className="metric__head">
+                <span className="metric__label">{card.label}</span>
+                <Icon size={14} />
+              </span>
+              <span className="metric__value">{loading ? '—' : card.value}</span>
+              <span className="metric__hint">{card.hint}</span>
             </button>
           );
         })}
       </section>
 
       <div className="grid shrink-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <section className="panel p-4">
+        <section className="panel section-block">
           <SectionTitle
             right={
               <Button variant="ghost" size="sm" onClick={() => onNavigate('metadata')}>
@@ -348,17 +321,15 @@ export default function OverviewPage({
               icon={<Clapperboard size={18} />}
             />
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
+            <div className="poster-grid">
               {recent.map((item) => (
                 <button
                   key={item.id}
                   onClick={() => onNavigate('metadata')}
-                  className="group overflow-hidden rounded-xl border border-line/70 bg-tint text-left transition-colors hover:border-indigo-400/40"
+                  className="poster-card"
                 >
                   <div className="poster-fallback relative aspect-[3/4] w-full overflow-hidden">
-                    <div className="flex h-full items-center justify-center text-ink-mute/65">
-                      <Clapperboard size={22} />
-                    </div>
+                    <Clapperboard size={22} />
                     {(item.thumb_url || item.poster_url) && (
                       <img
                         src={imageUrl(item.thumb_url || item.poster_url)}
@@ -367,13 +338,11 @@ export default function OverviewPage({
                         onError={(e) => {
                           e.currentTarget.style.display = 'none';
                         }}
-                        className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        className="absolute inset-0 h-full w-full object-cover"
                       />
                     )}
                     <div className="absolute inset-x-0 bottom-0 h-14 poster-shade" />
-                    <span className="absolute bottom-1.5 left-2 font-mono text-[11px] text-indigo-200">
-                      {item.number}
-                    </span>
+                    <span className="poster-number absolute bottom-1.5 left-2">{item.number}</span>
                   </div>
                   <div className="px-2 py-1.5">
                     <div className="truncate text-[12px] text-ink-soft" title={item.title}>
@@ -390,86 +359,74 @@ export default function OverviewPage({
         </section>
 
         <div className="flex flex-col gap-4">
-          <section className="panel p-4">
+          <section className="panel section-block">
             <SectionTitle>快捷操作</SectionTitle>
-            <div className="flex flex-col gap-1">
+            <div className="action-list">
               {quickActions.map((action) => {
                 const Icon = action.icon;
                 return (
-                  <button
-                    key={action.label}
-                    onClick={action.onClick}
-                    className="group flex items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-tint-strong"
-                  >
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-tint text-ink-soft group-hover:text-accent-ink">
+                  <button key={action.label} onClick={action.onClick} className="action-row">
+                    <span className="action-row__icon">
                       <Icon size={15} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium text-ink">{action.label}</span>
-                      <span className="block text-[11px] text-ink-mute">{action.hint}</span>
+                      <span className="action-row__label">{action.label}</span>
+                      <span className="action-row__hint">{action.hint}</span>
                     </span>
-                    <ArrowRight
-                      size={13}
-                      className="text-ink-mute/60 transition-transform group-hover:translate-x-0.5 group-hover:text-ink-mute"
-                    />
+                    <ArrowRight size={13} className="text-ink-mute" />
                   </button>
                 );
               })}
             </div>
           </section>
 
-          <section className="panel p-4">
+          <section className="panel section-block">
             <SectionTitle
               right={
                 <button
                   onClick={() => void load()}
-                  className="rounded p-1 text-ink-mute hover:text-ink"
+                  className="text-ink-mute hover:text-ink"
                   title="刷新"
+                  aria-label="刷新运行状态"
                 >
-                  <RefreshCw size={12} />
+                  <RefreshCw size={13} />
                 </button>
               }
             >
               运行状态
             </SectionTitle>
-            <div className="flex flex-col gap-2.5 text-[12px]">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-2 text-ink-mute">
+            <div className="detail-list">
+              <div className="detail-list__row">
+                <span className="detail-list__label">
                   <Database size={13} /> 版本
                 </span>
                 <span className="font-mono text-ink-soft">v{system?.version ?? '—'}</span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-2 text-ink-mute">
+              <div className="detail-list__row">
+                <span className="detail-list__label">
                   <ShieldCheck size={13} /> API 鉴权
                 </span>
                 <Badge dot tone={system?.auth_enabled ? 'green' : 'rose'}>
                   {system?.auth_enabled ? '已启用' : '已关闭'}
                 </Badge>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-2 text-ink-mute">
-                  <Sparkles size={13} /> 外部渲染
+              <div className="detail-list__row">
+                <span className="detail-list__label">
+                  <Monitor size={13} /> 外部渲染
                 </span>
                 <Badge dot tone={system?.cdp_enabled ? 'green' : 'slate'}>
                   {system?.cdp_enabled ? '已配置' : '未配置'}
                 </Badge>
               </div>
-              <div className="mt-1 border-t border-line/70 pt-2.5">
-                <div className="text-[10px] tracking-wide text-ink-mute uppercase">数据目录</div>
-                <div
-                  className="mt-1 truncate font-mono text-[11px] text-ink-soft"
-                  title={system?.data_dir}
-                >
+              <div className="detail-list__rule">
+                <div className="detail-list__key">数据目录</div>
+                <div className="detail-list__value" title={system?.data_dir}>
                   {system?.data_dir ?? '—'}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] tracking-wide text-ink-mute uppercase">数据库</div>
-                <div
-                  className="mt-1 truncate font-mono text-[11px] text-ink-soft"
-                  title={system?.database}
-                >
+                <div className="detail-list__key">数据库</div>
+                <div className="detail-list__value" title={system?.database}>
                   {system?.database ?? '—'}
                 </div>
               </div>
@@ -478,7 +435,7 @@ export default function OverviewPage({
         </div>
       </div>
 
-      <section className="panel shrink-0 p-4">
+      <section className="panel section-block shrink-0">
         <SectionTitle
           right={
             <Button variant="ghost" size="sm" onClick={() => onNavigate('tasks')}>
@@ -494,13 +451,9 @@ export default function OverviewPage({
             icon={<ListChecks size={18} />}
           />
         ) : (
-          <div className="flex flex-col">
+          <div className="task-list">
             {tasks.map((task) => (
-              <button
-                key={task.id}
-                onClick={() => onNavigate('tasks')}
-                className="flex items-center gap-3 border-b border-line/50 py-2 text-left transition-colors last:border-0 hover:bg-tint"
-              >
+              <button key={task.id} onClick={() => onNavigate('tasks')} className="task-row">
                 <span className="w-12 shrink-0 font-mono text-[11px] text-ink-mute">
                   #{task.id}
                 </span>
@@ -522,7 +475,7 @@ export default function OverviewPage({
         )}
       </section>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 px-1 text-[11px] text-ink-mute">
+      <div className="inline-note flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 px-1">
         <span className="flex items-center gap-1.5">
           <Heart size={12} className="text-rose-ink" /> {stats.favorites} 条收藏
         </span>
