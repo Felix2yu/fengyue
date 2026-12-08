@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Felix2yu/fengyue/internal/model"
@@ -142,10 +144,26 @@ func TestTaskListCarriesPayloadAndCancelReportsSkipped(t *testing.T) {
 	}
 }
 
+// 目录告警只应取决于这个路径此刻是否存在，不能依赖 /media 这类在部分系统上真实存在的约定路径。
+// 这条用例就是为了防止再次写出「在本机能过、在 Linux runner 上不过」的断言。
+func TestLibraryWarningsFollowActualFilesystem(t *testing.T) {
+	s, _ := newTestServer(t)
+	dir := t.TempDir()
+	if got := s.libraryWarnings(dir); strings.Contains(strings.Join(got, "；"), "不存在") {
+		t.Fatalf("已存在的目录不应报不存在: %v", got)
+	}
+	missing := filepath.Join(dir, "gone")
+	if got := s.libraryWarnings(missing); !strings.Contains(strings.Join(got, "；"), "不存在") {
+		t.Fatalf("缺失目录应报不存在: %v", got)
+	}
+}
+
 func TestDeleteLibraryReportsCascadeCounts(t *testing.T) {
 	s, handler := newTestServer(t)
+	// 用必然不存在的临时路径，不能写死 /media —— Linux 上 /media 真实存在，断言会随环境漂移。
+	root := filepath.Join(t.TempDir(), "missing-root")
 	req := httptest.NewRequest(http.MethodPost, "/api/libraries",
-		bytes.NewBufferString(`{"name":"m","root_path":"/media","move_mode":"copy"}`))
+		bytes.NewBufferString(`{"name":"m","root_path":"`+root+`","move_mode":"copy"}`))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	if w.Code != http.StatusCreated {
@@ -161,8 +179,11 @@ func TestDeleteLibraryReportsCascadeCounts(t *testing.T) {
 	if len(lib.Warnings) == 0 {
 		t.Fatalf("根目录不存在时应给出提示: %s", w.Body.String())
 	}
+	if !strings.Contains(strings.Join(lib.Warnings, "；"), "不存在") {
+		t.Fatalf("提示应说明根目录不存在: %v", lib.Warnings)
+	}
 	if _, err := s.store.UpsertMediaFile(&model.MediaFile{
-		Path: "/media/AAA-111.mp4", LibraryID: lib.ID, Size: 1,
+		Path: filepath.Join(root, "AAA-111.mp4"), LibraryID: lib.ID, Size: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
