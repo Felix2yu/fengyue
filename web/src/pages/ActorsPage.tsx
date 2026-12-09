@@ -81,10 +81,7 @@ export default function ActorsPage({ notify }: { notify: (text: string) => void 
   }, [search, tag, sort, order, offset, refresh, notify]);
 
   useEffect(() => {
-    if (selected === null) {
-      setDetail(null);
-      return;
-    }
+    if (selected === null) return;
     api<ActorDetail>(`/api/actors/${selected}?work_limit=12`)
       .then((res) => {
         setDetail(res);
@@ -399,7 +396,7 @@ export default function ActorsPage({ notify }: { notify: (text: string) => void 
         </div>
       </div>
 
-      {detail && (
+      {detail && selected === detail.item.id && (
         <Drawer
           title={`演员 · ${detail.item.name}`}
           onClose={() => {
