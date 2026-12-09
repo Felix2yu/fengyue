@@ -72,6 +72,7 @@ func (s *Service) ConfigureCDP(raw string) error {
 
 type templateData struct {
 	Number      string
+	Actor       string
 	ContentType string
 	TimeoutSec  int
 }
@@ -107,6 +108,106 @@ func (s *Service) FetchAll(ctx context.Context, number, contentType string, useC
 	}
 	wg.Wait()
 	return results
+}
+
+// FetchActor 从配置了 actor 内容类型的 file / http 来源抓取演员资料。
+// 内置影片站点没有演员详情路由，这里跳过；字段优先级沿用配置的 field_priority。
+func (s *Service) FetchActor(ctx context.Context, name string) []Result {
+	cfg, err := s.store.GetSettings()
+	if err != nil {
+		return []Result{{Err: err}}
+	}
+	data := templateData{Actor: name, ContentType: "actor", TimeoutSec: cfg.Scraping.TimeoutSec}
+	results := []Result{}
+	for _, src := range cfg.Sources {
+		if !src.Enabled || (src.Type != "file" && src.Type != "http") {
+			continue
+		}
+		if len(src.ContentTypes) > 0 {
+			matched := false
+			for _, t := range src.ContentTypes {
+				if t == "actor" || t == "*" {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		fields, err := s.fetchActorOne(ctx, src, data)
+		results = append(results, Result{SiteID: src.ID, Fields: fields, Err: err, Used: err == nil})
+	}
+	return results
+}
+
+func (s *Service) fetchActorOne(ctx context.Context, src config.Source, data templateData) (map[string]any, error) {
+	if src.Type == "file" {
+		dir := src.Directory
+		if dir == "" {
+			dir = "sources"
+		}
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(s.dataDir, dir)
+		}
+		for _, candidate := range []string{
+			filepath.Join(dir, "actor-"+data.Actor+".json"),
+			filepath.Join(dir, strings.ToLower("actor-"+data.Actor)+".json"),
+		} {
+			if body, err := os.ReadFile(candidate); err == nil {
+				return mapFields(src.Fields, body)
+			}
+		}
+		return nil, fmt.Errorf("来源 %s 未找到 actor-%s.json", src.ID, data.Actor)
+	}
+	if src.URLTemplate == "" {
+		return nil, fmt.Errorf("来源 %s 缺少 url_template", src.ID)
+	}
+	tmpl, err := template.New("url").Option("missingkey=zero").Parse(src.URLTemplate)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, data); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, buf.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range src.Headers {
+		req.Header.Set(k, v)
+	}
+	client := *s.client
+	client.Timeout = timeDuration(data.TimeoutSec)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("来源 %s 请求失败: %w", src.ID, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("来源 %s 返回 %s", src.ID, resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	return mapFields(src.Fields, body)
+}
+
+func mapFields(fields map[string]string, body []byte) (map[string]any, error) {
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("JSON 解析失败: %w", err)
+	}
+	out := make(map[string]any)
+	for field, path := range fields {
+		if path == "" {
+			continue
+		}
+		out[field] = lookup(doc, path)
+	}
+	return out, nil
 }
 
 func hasCached(raw model.RawMap, site string) bool {

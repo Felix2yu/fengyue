@@ -116,6 +116,7 @@ func TestTaskListCarriesPayloadAndCancelReportsSkipped(t *testing.T) {
 			Payload map[string]any `json:"payload"`
 			Result  map[string]any `json:"result"`
 		} `json:"items"`
+		Counts map[string]int `json:"counts"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
@@ -125,6 +126,9 @@ func TestTaskListCarriesPayloadAndCancelReportsSkipped(t *testing.T) {
 	}
 	if page.Items[0].Result != nil {
 		t.Fatalf("列表不应下发 result: %s", w.Body.String())
+	}
+	if page.Counts["pending"] != 1 {
+		t.Fatalf("列表应下发状态分布: %s", w.Body.String())
 	}
 
 	// 取消排队中的任务成功；不存在的任务计入 skipped 而不是静默成功。
@@ -202,5 +206,58 @@ func TestDeleteLibraryReportsCascadeCounts(t *testing.T) {
 	}
 	if res.DeletedFiles != 1 {
 		t.Fatalf("deleted_media_files = %d", res.DeletedFiles)
+	}
+}
+
+func TestOrganizeLibraryEnqueuesEachFileOnce(t *testing.T) {
+	s, handler := newTestServer(t)
+	lib := &model.Library{Name: "movies", RootPath: "/media", MoveMode: "copy"}
+	libID, err := s.store.CreateLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metaID, err := s.store.UpsertMetadata(&model.Metadata{Number: "ABC-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.UpsertMediaFile(&model.MediaFile{
+		Path: "/media/ABC-123.mp4", LibraryID: libID,
+		MetadataID: model.SomeID(metaID), Size: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	post := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost,
+			"/api/libraries/"+strconv.FormatInt(libID, 10)+"/organize", nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	w := post()
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("organize = %d %s", w.Code, w.Body.String())
+	}
+	var first struct {
+		Queued  int `json:"queued"`
+		Skipped int `json:"skipped"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Queued != 1 || first.Skipped != 0 {
+		t.Fatalf("first = %+v", first)
+	}
+	// 连点不该为同一文件重复入队整理任务。
+	w = post()
+	var second struct {
+		Queued  int `json:"queued"`
+		Skipped int `json:"skipped"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.Queued != 0 || second.Skipped != 1 {
+		t.Fatalf("second = %+v", second)
 	}
 }

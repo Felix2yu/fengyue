@@ -116,6 +116,7 @@ func (e *Engine) loop() {
 }
 
 func (e *Engine) run(t *model.Task) {
+	e.store.AppendAppLog("info", "worker", fmt.Sprintf("任务 #%d %s 开始", t.ID, t.Type), t.ID)
 	log := func(text string) {
 		if err := e.store.AppendTaskLog(t.ID, "info", text); err != nil {
 			fmt.Printf("写任务日志失败: %v\n", err)
@@ -126,6 +127,7 @@ func (e *Engine) run(t *model.Task) {
 	result, err := e.handle(ctx, t, log)
 	if err != nil {
 		log("失败: " + err.Error())
+		e.store.AppendAppLog("error", "worker", fmt.Sprintf("任务 #%d 失败: %s", t.ID, err.Error()), t.ID)
 		if finishErr := e.store.FinishTask(t.ID, "failed", result, err.Error()); finishErr != nil {
 			fmt.Printf("写任务终态失败: %v\n", finishErr)
 		}
@@ -133,6 +135,8 @@ func (e *Engine) run(t *model.Task) {
 	}
 	if finishErr := e.store.FinishTask(t.ID, "success", result, ""); finishErr != nil {
 		fmt.Printf("写任务终态失败: %v\n", finishErr)
+	} else {
+		e.store.AppendAppLog("info", "worker", fmt.Sprintf("任务 #%d 完成", t.ID), t.ID)
 	}
 }
 
@@ -144,6 +148,8 @@ func (e *Engine) handle(ctx context.Context, t *model.Task, log func(string)) (m
 		return e.handleScrape(ctx, t, log)
 	case "organize":
 		return e.handleOrganize(ctx, t, log)
+	case "actor_scrape":
+		return e.handleActorScrape(ctx, t, log)
 	case "feed_fetch":
 		return e.handleFeedFetch(ctx, t, log)
 	case "cleanup":

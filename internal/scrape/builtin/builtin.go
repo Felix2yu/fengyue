@@ -59,6 +59,15 @@ func (r *Registry) Get(id string) (Scraper, bool) {
 	return s, ok
 }
 
+// ProfileFor 返回站点声明，供网络检测等场景读取默认地址。
+func ProfileFor(id string) (Profile, bool) {
+	s, ok := Get(id)
+	if !ok {
+		return Profile{}, false
+	}
+	return s.Profile(), true
+}
+
 // IDs 返回全部站点 ID，字典序。
 func (r *Registry) IDs() []string {
 	r.mu.RLock()

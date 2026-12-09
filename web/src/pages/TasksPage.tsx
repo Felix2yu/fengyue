@@ -8,7 +8,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { api, query, shortTime, type Page, type TaskItem, type TaskLog } from '../api';
+import { api, query, shortTime, type TaskItem, type TaskLog, type TaskPage } from '../api';
 import {
   Badge,
   Button,
@@ -49,6 +49,14 @@ const typeLabel: Record<string, string> = {
 
 const taskTone = (status: string): Tone => statusTone[status] ?? 'slate';
 
+const summaryItems = [
+  { key: 'running', label: '运行中', color: 'var(--tone-blue-ink)' },
+  { key: 'pending', label: '排队中', color: 'var(--tone-slate-ink)' },
+  { key: 'success', label: '成功', color: 'var(--tone-green-ink)' },
+  { key: 'failed', label: '失败', color: 'var(--tone-rose-ink)' },
+  { key: 'canceled', label: '已取消', color: 'var(--tone-amber-ink)' },
+];
+
 // 任务参数里最有辨识度的一两个字段，代替整段 JSON 挤在表格里。
 const taskSummary = (task: TaskItem): string => {
   const payload = task.payload ?? {};
@@ -70,6 +78,8 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
   const setOffset = (value: number) => setParams({ offset: value || undefined });
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [paused, setPaused] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [detail, setDetail] = useState<TaskItem | null>(null);
@@ -80,10 +90,11 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
 
   useEffect(() => {
     const load = () => {
-      api<Page<TaskItem>>(`/api/tasks${query({ status, type, offset, limit })}`)
+      api<TaskPage>(`/api/tasks${query({ status, type, offset, limit })}`)
         .then((res) => {
           setTasks(res.items);
           setTotal(res.total);
+          setCounts(res.counts ?? {});
         })
         .catch((err: Error) => notify(err.message));
     };
@@ -103,6 +114,19 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
       .then((res) => setPaused(res.paused))
       .catch(() => undefined);
   }, [refresh]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const elapsed = (task: TaskItem) => {
+    if (!task.started_at) return null;
+    const ms = nowTick - new Date(task.started_at).getTime();
+    if (!Number.isFinite(ms) || ms < 0) return null;
+    const sec = Math.floor(ms / 1000);
+    return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m${sec % 60}s`;
+  };
 
   const detailId = detail?.id ?? null;
   useEffect(() => {
@@ -152,6 +176,9 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
   };
 
   const allSelected = tasks.length > 0 && tasks.every((task) => selected.has(task.id));
+  const queueTotal = summaryItems.reduce((sum, item) => sum + (counts[item.key] ?? 0), 0);
+  const succeeded = counts.success ?? 0;
+  const donePct = queueTotal > 0 ? Math.round((succeeded / queueTotal) * 100) : 0;
   const page = Math.floor(offset / limit) + 1;
   const pages = Math.max(1, Math.ceil(total / limit));
 
@@ -246,6 +273,28 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
         </div>
       </PageToolbar>
 
+      <div className="panel flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-[11.5px] text-ink-mute">
+        <span className="text-ink-soft">队列进度</span>
+        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-tint-strong">
+          <div
+            className="h-full rounded-full bg-emerald-ink transition-[width]"
+            style={{ width: `${donePct}%` }}
+          />
+        </div>
+        <span className="tabular-nums">
+          成功 <span className="text-ink-soft">{succeeded}</span> / {queueTotal}
+        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
+          {summaryItems.map((item) => (
+            <span key={item.key} className="inline-flex items-center gap-1.5">
+              <span className="status-dot" style={{ background: item.color }} />
+              {item.label}
+              <span className="tabular-nums text-ink-soft">{counts[item.key] ?? 0}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
       <div className="panel min-h-0 max-h-full overflow-auto">
         {tasks.length === 0 ? (
           <Empty text="没有匹配的任务" icon={<Activity size={20} />} />
@@ -299,6 +348,11 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
                     <Badge tone={taskTone(task.status)} dot>
                       {statusLabel[task.status] ?? task.status}
                     </Badge>
+                    {task.status === 'running' && elapsed(task) && (
+                      <span className="mt-0.5 block font-mono text-[10px] text-ink-mute">
+                        已运行 {elapsed(task)}
+                      </span>
+                    )}
                   </td>
                   <td className="max-w-xs truncate font-mono text-[11px] text-ink-mute">
                     {taskSummary(task)}

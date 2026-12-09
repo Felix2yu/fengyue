@@ -68,7 +68,27 @@ export interface TaskItem {
   result?: Record<string, unknown>;
   error?: string;
   created_at: string;
+  updated_at?: string;
+  started_at?: string;
   finished_at?: string;
+}
+
+export interface Actor {
+  id: number;
+  name: string;
+  aliases: string[];
+  poster_url: string;
+  bio: string;
+  birth_date: string;
+  gender: string;
+  work_count: number;
+  user_tags: { id: number; name: string }[];
+  scraped_at?: string;
+  updated_at: string;
+}
+
+export interface TaskPage extends Page<TaskItem> {
+  counts: Record<string, number>;
 }
 
 export interface TaskLog {

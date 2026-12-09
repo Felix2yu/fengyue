@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -223,6 +224,47 @@ func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})
+}
+
+// handleOrganizeLibrary 为该库已登记的全部文件入队整理任务。
+// 单独设置 move 模式并不会移动文件，必须有人触发整理；这个文件级入口补上「整库」这一层。
+func (s *Server) handleOrganizeLibrary(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	lib, err := s.store.GetLibrary(id)
+	if err != nil || lib == nil {
+		writeError(w, http.StatusNotFound, "媒体库不存在")
+		return
+	}
+	rows, err := s.store.ListMediaPathRows(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	queued, skipped := 0, 0
+	for _, row := range rows {
+		payload := map[string]any{"media_file_id": row.ID}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			skipped++
+			continue
+		}
+		// 已有同参数的排队 / 运行中任务时不再重复入队，避免连点造成多次搬移。
+		active, err := s.store.HasActiveTaskWithPayload("organize", string(b))
+		if err != nil || active {
+			skipped++
+			continue
+		}
+		if _, err := s.enqueue("organize", payload, 5); err != nil {
+			skipped++
+			continue
+		}
+		queued++
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"queued": queued, "skipped": skipped})
 }
 
 func (s *Server) handleListMedia(w http.ResponseWriter, r *http.Request) {

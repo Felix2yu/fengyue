@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Scissors,
   Trash2,
 } from 'lucide-react';
 import { api, automationLabel, type Library, type Settings } from '../api';
@@ -40,7 +41,7 @@ type Draft = {
   templates: Record<string, string>;
 };
 
-function toDraft(lib: Library | null): Draft {
+function toDraft(lib: Library | null, defaults: Record<string, string> = {}): Draft {
   return {
     name: lib?.name ?? '',
     root_path: lib?.root_path ?? '',
@@ -53,7 +54,8 @@ function toDraft(lib: Library | null): Draft {
     skip_patterns: (lib?.skip_patterns ?? []).join('\n'),
     trailer_pattern: lib?.trailer_pattern ?? '',
     min_file_size: lib?.min_file_size ?? 0,
-    templates: { ...(lib?.templates ?? {}) },
+    // 新库直接带入全局默认，输入框里就是可编辑的真实模板，不必手打或靠灰色占位猜。
+    templates: { ...(lib?.templates ?? defaults) },
   };
 }
 
@@ -90,7 +92,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
 
   const openEditor = (lib: Library | 'new') => {
     setEditing(lib);
-    setDraft(toDraft(lib === 'new' ? null : lib));
+    setDraft(toDraft(lib === 'new' ? null : lib, settings?.default_templates ?? {}));
   };
 
   const save = async () => {
@@ -299,6 +301,43 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                   <span>{lib.trailer_pattern ? '已配置预告片过滤' : '未配置预告片过滤'}</span>
                   <div className="entity-foot__actions">
                     <Button
+                      onClick={() =>
+                        confirm.ask({
+                          title: `整理媒体库「${lib.name}」的全部文件？`,
+                          description: (
+                            <>
+                              将为该库已登记的 <b>{lib.file_count ?? 0}</b> 个文件入队整理任务。
+                              {lib.move_mode === 'move' && (
+                                <>
+                                  当前为「移动」，文件会搬到 <b>{lib.target_root}</b>
+                                  ，原位置不再保留。
+                                </>
+                              )}{' '}
+                              已在排队或运行中的相同整理任务会自动跳过。
+                            </>
+                          ),
+                          confirmLabel: '开始整理',
+                          action: async () => {
+                            try {
+                              const res = await api<{ queued: number; skipped: number }>(
+                                `/api/libraries/${lib.id}/organize`,
+                                { method: 'POST' },
+                              );
+                              notify(
+                                `已入队 ${res.queued} 个整理任务${
+                                  res.skipped > 0 ? `；跳过 ${res.skipped} 个` : ''
+                                }`,
+                              );
+                            } catch (err) {
+                              notify((err as Error).message);
+                            }
+                          },
+                        })
+                      }
+                    >
+                      <Scissors size={13} /> 整理全库
+                    </Button>
+                    <Button
                       onClick={async () => {
                         try {
                           const res = await api<{ task_id: number }>(
@@ -387,6 +426,10 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                   </div>
                 </Field>
               </div>
+              <div className="sm:col-span-2 rounded-lg border border-line/60 bg-canvas/40 px-3 py-2 text-[10.5px] leading-5 text-ink-mute">
+                整理方式只决定落盘动作，扫描本身不会搬动文件。要让文件进入整理目标位置，可在库卡片点
+                「整理全库」，或同时开启全局与本库的「刮削后自动整理」。
+              </div>
               <div className="sm:col-span-2">
                 <Field label="自动化级别">
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -415,7 +458,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {(
                 [
-                  ['auto_organize', '刮削后自动整理', '命中模板立即落盘'],
+                  ['auto_organize', '刮削后自动整理', '需全局也开启'],
                   ['write_nfo', '写 NFO', '生成 Kodi 兼容元数据'],
                   ['copy_resources', '复制海报 / 剧照', '随视频一同归档'],
                 ] as const

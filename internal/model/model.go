@@ -212,6 +212,25 @@ type Metadata struct {
 	UpdatedAt    string     `json:"updated_at"`
 }
 
+// Actor 是从影片演员名单沉淀出的独立实体；作品通过 metadata_actors 关联。
+type Actor struct {
+	ID           int64      `json:"id"`
+	Name         string     `json:"name"`
+	Aliases      StringList `json:"aliases"`
+	PosterURL    string     `json:"poster_url"`
+	Bio          string     `json:"bio"`
+	BirthDate    string     `json:"birth_date"`
+	Gender       string     `json:"gender"`
+	Raw          RawMap     `json:"raw,omitempty"`
+	FieldSources StringMap  `json:"field_sources,omitempty"`
+	LockedFields StringList `json:"locked_fields"`
+	WorkCount    int        `json:"work_count"`
+	UserTags     []UserTag  `json:"user_tags"`
+	CreatedAt    string     `json:"created_at"`
+	UpdatedAt    string     `json:"updated_at"`
+	ScrapedAt    string     `json:"scraped_at"`
+}
+
 // Library 是一个根目录 + 一组整理模板 + 自动化级别。
 type Library struct {
 	ID             int64      `json:"id"`

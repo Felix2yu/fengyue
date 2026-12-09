@@ -222,6 +222,41 @@ CREATE TABLE IF NOT EXISTS metadata_user_tags (
   PRIMARY KEY(metadata_id, tag_id)
 );
 CREATE INDEX IF NOT EXISTS idx_metadata_updated ON metadata(updated_at DESC);
+CREATE TABLE IF NOT EXISTS actors (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  aliases TEXT NOT NULL DEFAULT '[]',
+  poster_url TEXT NOT NULL DEFAULT '',
+  bio TEXT NOT NULL DEFAULT '',
+  birth_date TEXT NOT NULL DEFAULT '',
+  gender TEXT NOT NULL DEFAULT '',
+  raw TEXT NOT NULL DEFAULT '{}',
+  field_sources TEXT NOT NULL DEFAULT '{}',
+  locked_fields TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  scraped_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS metadata_actors (
+  metadata_id INTEGER NOT NULL REFERENCES metadata(id) ON DELETE CASCADE,
+  actor_id INTEGER NOT NULL REFERENCES actors(id) ON DELETE CASCADE,
+  PRIMARY KEY(metadata_id, actor_id)
+);
+CREATE INDEX IF NOT EXISTS idx_metadata_actors_actor ON metadata_actors(actor_id);
+CREATE TABLE IF NOT EXISTS actor_user_tags (
+  actor_id INTEGER NOT NULL REFERENCES actors(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES user_tags(id) ON DELETE CASCADE,
+  PRIMARY KEY(actor_id, tag_id)
+);
+CREATE TABLE IF NOT EXISTS app_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  level TEXT NOT NULL DEFAULT 'info',
+  source TEXT NOT NULL DEFAULT 'api',
+  message TEXT NOT NULL,
+  task_id INTEGER,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_logs_at ON app_logs(id DESC);
 `
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }

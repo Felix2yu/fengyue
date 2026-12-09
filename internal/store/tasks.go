@@ -123,7 +123,11 @@ func (s *Store) ListTasks(f TaskFilter) ([]model.Task, int, error) {
 	if limit > 500 {
 		limit = 500
 	}
-	rows, err := s.DB.Query(`SELECT `+taskCols+` FROM tasks WHERE `+cond+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	// worker 按 id ASC 认领，若列表也按 id DESC 展示，正在跑的和刚成功的一定压在
+	// 最后几页。把 running 置顶，其余按最近变动倒序，扫完一屏就能看到队列进展。
+	rows, err := s.DB.Query(`SELECT `+taskCols+` FROM tasks WHERE `+cond+`
+		ORDER BY CASE WHEN status='running' THEN 0 ELSE 1 END, updated_at DESC, id DESC
+		LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -137,6 +141,25 @@ func (s *Store) ListTasks(f TaskFilter) ([]model.Task, int, error) {
 		out = append(out, *t)
 	}
 	return out, total, rows.Err()
+}
+
+// TaskStatusCounts 返回全部任务的状态分布，供任务页展示队列进度；不受列表筛选影响。
+func (s *Store) TaskStatusCounts() (map[string]int, error) {
+	out := map[string]int{"pending": 0, "running": 0, "success": 0, "failed": 0, "canceled": 0}
+	rows, err := s.DB.Query(`SELECT status, count(*) FROM tasks GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var status string
+		var n int
+		if err := rows.Scan(&status, &n); err != nil {
+			return nil, err
+		}
+		out[status] = n
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) CancelTasks(ids []int64) (int, error) {

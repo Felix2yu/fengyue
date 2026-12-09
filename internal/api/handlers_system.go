@@ -34,6 +34,12 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
                                    媒体文件索引（含关联番号）
   GET  /api/tasks?status=failed    查询任务状态
   GET  /api/config                 查看热配置（来源与字段优先级）
+  GET  /api/categories             演员/标签/片商/发行商/系列/导演聚合计数
+  GET  /api/tags                   全部用户标签及挂载数
+  GET  /api/actors                 演员列表（search/tag/sort_by/order）
+  GET  /api/actors/{id}            演员详情与出演作品
+  GET  /api/logs                   应用日志流水（level/q）；DELETE 清空
+  POST /api/network/check          来源与 CDP 连通性检测
 
 建档与刮削：
   POST /api/metadata               {"number":"ABC-123"} 仅建档，番号需可识别
@@ -42,7 +48,14 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   POST /api/scrape                 {"number":"ABC-123"} 发起刮削
   POST /api/metadata/batch/scrape  {"ids":[1,2]} 批量重新刮削
   POST /api/metadata/batch         {"ids":[1],"action":"favorite|unfavorite|delete"}
-  POST /api/metadata/merge         {"target_id":1,"source_id":2}
+  POST /api/metadata/merge         {"target_id":1,"source_id":2,"rescrape":false}
+  POST /api/actors                 {"name":"演员名"} 建档
+  PATCH /api/actors/{id}           编辑演员资料
+  POST /api/actors/{id}/scrape     演员刮削入队
+  POST /api/actors/batch/scrape    {"ids":[1,2]} 批量刮削
+  POST /api/actors/merge           {"target_id":1,"source_id":2} 合并同一人的多个艺名
+  POST /api/actors/{id}/tags       {"tag":"标签","action":"attach|detach"}
+  POST /api/actors/{id}/aliases    {"alias":"艺名","action":"attach|detach"}
 
 媒体库与整理：
   POST /api/libraries/{id}/scan    扫描并回收已消失文件的索引

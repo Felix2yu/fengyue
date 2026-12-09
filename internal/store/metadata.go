@@ -36,6 +36,10 @@ type MetadataFilter struct {
 	ContentType string
 	Actor       string
 	Tag         string
+	Studio      string
+	Publisher   string
+	Series      string
+	Director    string
 	LibraryID   int64
 	Favorite    *bool
 	Offset      int
@@ -43,6 +47,12 @@ type MetadataFilter struct {
 	Sort        string
 	Order       string
 	FavoriteTag string
+}
+
+// CategoryCount 是分类菜单的一项：值 + 挂载条目数。
+type CategoryCount struct {
+	Value string `json:"value"`
+	Count int    `json:"count"`
 }
 
 // GetMetadata 按 id 取详情。
@@ -84,7 +94,13 @@ func (s *Store) UpsertMetadata(m *model.Metadata) (int64, error) {
 			return 0, fmt.Errorf("创建条目失败: %w", err)
 		}
 		m.ID, err = res.LastInsertId()
-		return m.ID, err
+		if err != nil {
+			return 0, err
+		}
+		if err := s.syncMetadataActors(m.ID, m.Actors); err != nil {
+			return 0, fmt.Errorf("同步演员失败: %w", err)
+		}
+		return m.ID, nil
 	}
 	m.ID = existing.ID
 	m.CreatedAt = existing.CreatedAt
@@ -95,7 +111,13 @@ func (s *Store) UpsertMetadata(m *model.Metadata) (int64, error) {
 		m.ContentType, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director,
 		m.Actors, m.Tags, m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores, m.Raw,
 		m.FieldSources, m.LockedFields, m.UpdatedAt, m.ID)
-	return m.ID, err
+	if err != nil {
+		return 0, err
+	}
+	if err := s.syncMetadataActors(m.ID, m.Actors); err != nil {
+		return 0, fmt.Errorf("同步演员失败: %w", err)
+	}
+	return m.ID, nil
 }
 
 // UpdateMetadata 写回已有条目。
@@ -107,7 +129,10 @@ func (s *Store) UpdateMetadata(m *model.Metadata) error {
 		m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director, m.Actors, m.Tags,
 		m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores, m.Raw, m.FieldSources,
 		m.LockedFields, m.UpdatedAt, m.ID)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.SyncMetadataActors(m.ID, m.Actors)
 }
 
 // ListMetadata 返回分页条目。
@@ -131,9 +156,21 @@ func (s *Store) ListMetadata(f MetadataFilter) ([]model.Metadata, int, error) {
 		where = append(where, `instr(lower(actors), lower(?))>0`)
 		args = append(args, f.Actor)
 	}
-	if f.Tag != "" {
-		where = append(where, `instr(lower(tags), lower(?))>0`)
-		args = append(args, f.Tag)
+	// 分类菜单点选后是精确筛选，和 tag 的子串匹配保持一致：都走 lower 比较。
+	for _, pair := range []struct {
+		value string
+		expr  string
+	}{
+		{f.Tag, `instr(lower(tags), lower(?))>0`},
+		{f.Studio, `lower(studio)=lower(?)`},
+		{f.Publisher, `lower(publisher)=lower(?)`},
+		{f.Series, `lower(series)=lower(?)`},
+		{f.Director, `lower(director)=lower(?)`},
+	} {
+		if pair.value != "" {
+			where = append(where, pair.expr)
+			args = append(args, pair.value)
+		}
 	}
 	if f.LibraryID > 0 {
 		where = append(where, `EXISTS(SELECT 1 FROM media_files mf WHERE mf.metadata_id=m.id AND mf.library_id=?)`)
@@ -185,6 +222,68 @@ func (s *Store) ListMetadata(f MetadataFilter) ([]model.Metadata, int, error) {
 		items = append(items, *m)
 	}
 	return items, total, rows.Err()
+}
+
+// ListCategories 聚合分类菜单：片商/发行商/系列/导演直接分组，
+// 演员与标签是 JSON 数组列，用 json_each 展开。空值不计入。
+func (s *Store) ListCategories() (map[string][]CategoryCount, error) {
+	out := map[string][]CategoryCount{
+		"studio": {}, "publisher": {}, "series": {}, "director": {},
+		"actor": {}, "tag": {},
+	}
+	for _, col := range []string{"studio", "publisher", "series", "director"} {
+		rows, err := s.DB.Query(`SELECT ` + col + `, count(*) FROM metadata
+			WHERE ` + col + `<>'' GROUP BY lower(` + col + `) ORDER BY count(*) DESC, ` + col + ` ASC`)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var c CategoryCount
+			if err := rows.Scan(&c.Value, &c.Count); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out[col] = append(out[col], c)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	for _, col := range []string{"actor", "tag"} {
+		column := "actors"
+		if col == "tag" {
+			column = "tags"
+		}
+		query := `SELECT j.value, count(DISTINCT m.id) FROM metadata m, json_each(m.` + column + `) j
+			WHERE trim(j.value)<>'' GROUP BY lower(j.value)
+			ORDER BY count(DISTINCT m.id) DESC, j.value ASC`
+		// 演员优先走 actor 实体：合并后的作品归到同一人，别名也能作为入口。
+		// 历史库里还没有 actor 行时退回 metadata.actors 的 JSON 数组。
+		if col == "actor" {
+			var n int
+			if err := s.DB.QueryRow(`SELECT count(*) FROM actors`).Scan(&n); err == nil && n > 0 {
+				query = `SELECT a.name, count(DISTINCT ma.metadata_id) FROM actors a
+					JOIN metadata_actors ma ON ma.actor_id=a.id GROUP BY lower(a.name)
+					ORDER BY count(DISTINCT ma.metadata_id) DESC, a.name ASC`
+			}
+		}
+		rows, err := s.DB.Query(query)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var c CategoryCount
+			if err := rows.Scan(&c.Value, &c.Count); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out[col] = append(out[col], c)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func prefixCols(cols, prefix string) string {

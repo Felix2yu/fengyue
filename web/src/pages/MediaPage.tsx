@@ -18,6 +18,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
   const definition = params.get('definition') ?? '';
   const libraryId = params.get('library_id') ?? '';
   const contentType = params.get('type') ?? '';
+  const uncensored = params.get('uncensored') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
   const setParam = (patch: Record<string, string | number | undefined>) =>
     setParams({ ...patch, offset: undefined });
@@ -44,6 +45,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
           definition,
           library_id: libraryId,
           content_type: contentType,
+          uncensored: uncensored === '' ? undefined : uncensored === 'true',
           offset,
           limit,
           sort_by: 'updated_at',
@@ -56,7 +58,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
         .catch((err: Error) => notify(err.message));
     }, 160);
     return () => clearTimeout(timer);
-  }, [search, definition, libraryId, contentType, offset, refresh, notify]);
+  }, [search, definition, libraryId, contentType, uncensored, offset, refresh, notify]);
 
   const act = async (path: string, body: unknown, message: string) => {
     try {
@@ -131,6 +133,15 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
               {option.label}
             </option>
           ))}
+        </select>
+        <select
+          value={uncensored}
+          onChange={(e) => setParam({ uncensored: e.target.value })}
+          className="w-full sm:w-24"
+        >
+          <option value="">全部马赛克</option>
+          <option value="true">无码</option>
+          <option value="false">有码</option>
         </select>
         <select
           value={definition}

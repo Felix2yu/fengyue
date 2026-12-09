@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/Felix2yu/fengyue/internal/model"
 	"github.com/Felix2yu/fengyue/internal/parsing"
@@ -279,6 +281,113 @@ func (e *Engine) handleOrganize(ctx context.Context, t *model.Task, log func(str
 		return nil, fmt.Errorf("整理任务缺少 media_file_id")
 	}
 	return e.organizer.Organize(ctx, id, log)
+}
+
+func (e *Engine) handleActorScrape(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {
+	id := intField(t.Payload, "actor_id")
+	if id <= 0 {
+		return nil, fmt.Errorf("演员刮削任务缺少 actor_id")
+	}
+	a, err := e.store.GetActor(id)
+	if err != nil || a == nil {
+		return nil, fmt.Errorf("演员不存在: %d", id)
+	}
+	cfg, err := e.store.GetSettings()
+	if err != nil {
+		return nil, err
+	}
+	log(fmt.Sprintf("刮削演员 %s", a.Name))
+	results := e.scraper.FetchActor(ctx, a.Name)
+	raw := model.RawMap{}
+	fields := map[string]any{}
+	sources := model.StringMap{}
+	order := append([]string{}, cfg.FieldPriority["actors"]...)
+	scores := map[string]int{}
+	for _, r := range results {
+		if r.Err == nil && r.Fields != nil {
+			raw[r.SiteID] = r.Fields
+		}
+	}
+	for _, r := range results {
+		if r.Err != nil || r.Fields == nil {
+			continue
+		}
+		scores[r.SiteID] = len(r.Fields)
+		for key, value := range r.Fields {
+			if key == "aliases" || key == "poster_url" || key == "bio" ||
+				key == "birth_date" || key == "gender" {
+				if _, exists := fields[key]; !exists {
+					fields[key] = value
+					sources[key] = r.SiteID
+				}
+			}
+		}
+	}
+	if len(order) == 0 {
+		for site := range scores {
+			order = append(order, site)
+		}
+		sort.Slice(order, func(i, j int) bool { return scores[order[i]] > scores[order[j]] })
+	}
+	// 按配置的站点顺序覆盖：后写的站点优先级更高。
+	for _, site := range order {
+		r, ok := findResult(results, site)
+		if !ok || r.Fields == nil {
+			continue
+		}
+		for key, value := range r.Fields {
+			if key == "aliases" || key == "poster_url" || key == "bio" ||
+				key == "birth_date" || key == "gender" {
+				fields[key] = value
+				sources[key] = site
+			}
+		}
+	}
+	for _, r := range results {
+		if r.Err != nil {
+			log(fmt.Sprintf("来源 %s 失败: %v", r.SiteID, r.Err))
+		}
+	}
+	// 名字是 actor 表的唯一键，刮削不得改名，否则会落出新行而不是更新当前演员。
+	if v, ok := fields["aliases"]; ok {
+		a.Aliases = model.List(v)
+	}
+	if v, ok := fields["poster_url"]; ok {
+		a.PosterURL = model.String(v)
+	}
+	if v, ok := fields["bio"]; ok {
+		a.Bio = model.String(v)
+	}
+	if v, ok := fields["birth_date"]; ok {
+		a.BirthDate = model.String(v)
+	}
+	if v, ok := fields["gender"]; ok {
+		a.Gender = model.String(v)
+	}
+	a.Raw = raw
+	a.FieldSources = sources
+	a.ScrapedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := e.store.UpsertActor(a, fields, sources); err != nil {
+		return nil, err
+	}
+	if a.PosterURL != "" {
+		if _, err := e.resources.AcquireImage(ctx, a.PosterURL); err != nil {
+			log(fmt.Sprintf("演员海报本地化失败: %v", err))
+		}
+	}
+	return model.JSONMap{
+		"actor_id": a.ID, "name": a.Name, "sites": len(results),
+		"fields": len(fields),
+	}, nil
+}
+
+func findResult(results []scrape.Result, site string) (scrape.Result, bool) {
+	for _, r := range results {
+		if r.SiteID == site {
+			return r, true
+		}
+	}
+	return scrape.Result{}, false
 }
 
 func (e *Engine) handleFeedFetch(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {

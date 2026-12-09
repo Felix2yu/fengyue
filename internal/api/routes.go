@@ -10,6 +10,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	m.HandleFunc("GET /api/system", s.handleSystem)
 	m.HandleFunc("GET /api/stats", s.handleStats)
+	m.HandleFunc("GET /api/logs", s.handleListAppLogs)
+	m.HandleFunc("DELETE /api/logs", s.handleClearAppLogs)
+	m.HandleFunc("POST /api/network/check", s.handleNetworkCheck)
 
 	m.HandleFunc("GET /api/config", s.handleGetConfig)
 	m.HandleFunc("PATCH /api/config", s.handlePatchConfig)
@@ -19,6 +22,7 @@ func (s *Server) routes() {
 	m.HandleFunc("PATCH /api/libraries/{id}", s.handleUpdateLibrary)
 	m.HandleFunc("DELETE /api/libraries/{id}", s.handleDeleteLibrary)
 	m.HandleFunc("POST /api/libraries/{id}/scan", s.handleScanLibrary)
+	m.HandleFunc("POST /api/libraries/{id}/organize", s.handleOrganizeLibrary)
 
 	m.HandleFunc("GET /api/media", s.handleListMedia)
 	m.HandleFunc("POST /api/media/batch/delete", s.handleDeleteMedia)
@@ -40,6 +44,19 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/metadata/{id}/tags", s.handleMetadataTag)
 
 	m.HandleFunc("GET /api/tags", s.handleListTags)
+	m.HandleFunc("GET /api/categories", s.handleListCategories)
+
+	m.HandleFunc("GET /api/actors", s.handleListActors)
+	m.HandleFunc("GET /api/actors/names", s.handleListActorNames)
+	m.HandleFunc("POST /api/actors", s.handleCreateActor)
+	m.HandleFunc("POST /api/actors/batch/scrape", s.handleBatchScrapeActors)
+	m.HandleFunc("POST /api/actors/merge", s.handleMergeActors)
+	m.HandleFunc("GET /api/actors/{id}", s.handleGetActor)
+	m.HandleFunc("PATCH /api/actors/{id}", s.handlePatchActor)
+	m.HandleFunc("DELETE /api/actors/{id}", s.handleDeleteActor)
+	m.HandleFunc("POST /api/actors/{id}/scrape", s.handleScrapeActor)
+	m.HandleFunc("POST /api/actors/{id}/tags", s.handleActorTag)
+	m.HandleFunc("POST /api/actors/{id}/aliases", s.handleActorAlias)
 
 	m.HandleFunc("GET /api/tasks", s.handleListTasks)
 	m.HandleFunc("GET /api/tasks/{id}", s.handleGetTask)

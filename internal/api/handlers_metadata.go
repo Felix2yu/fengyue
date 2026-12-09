@@ -21,6 +21,8 @@ func (s *Server) handleListMetadata(w http.ResponseWriter, r *http.Request) {
 	items, total, err := s.store.ListMetadata(store.MetadataFilter{
 		Search: q.Get("search"), Number: q.Get("number"), ContentType: q.Get("content_type"),
 		Actor: q.Get("actor"), Tag: q.Get("tag"), LibraryID: int64(intQuery(r, "library_id")),
+		Studio: q.Get("studio"), Publisher: q.Get("publisher"),
+		Series: q.Get("series"), Director: q.Get("director"),
 		Favorite: favorite, FavoriteTag: cfg.FeatureTags.Favorite,
 		Offset: offset, Limit: limit, Sort: q.Get("sort_by"), Order: q.Get("order"),
 	})
@@ -33,6 +35,15 @@ func (s *Server) handleListMetadata(w http.ResponseWriter, r *http.Request) {
 		items[i].Raw, items[i].FieldSources = nil, nil
 	}
 	writeJSON(w, http.StatusOK, model.Page[model.Metadata]{Items: items, Total: total, Offset: offset, Limit: limit})
+}
+
+func (s *Server) handleListCategories(w http.ResponseWriter, _ *http.Request) {
+	groups, err := s.store.ListCategories()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
 }
 
 func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {

@@ -7,6 +7,13 @@ import (
 	"github.com/Felix2yu/fengyue/internal/store"
 )
 
+// taskListResponse 在分页外壳上附带全库状态分布；内嵌字段会平铺到响应顶层，
+// 保持 items/total/offset/limit 的既有契约不变。
+type taskListResponse struct {
+	model.Page[model.Task]
+	Counts map[string]int `json:"counts"`
+}
+
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	offset, limit := pageQuery(r)
 	items, total, err := s.store.ListTasks(store.TaskFilter{
@@ -17,12 +24,20 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	counts, err := s.store.TaskStatusCounts()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	// 列表下发 payload（参数是定位任务的唯一线索，字段都很小）；result 只在详情里给，
 	// 它可能带几十条来源错误，不适合放进每 3 秒轮询的列表。
 	for i := range items {
 		items[i].Result = nil
 	}
-	writeJSON(w, http.StatusOK, model.Page[model.Task]{Items: items, Total: total, Offset: offset, Limit: limit})
+	writeJSON(w, http.StatusOK, taskListResponse{
+		Page:   model.Page[model.Task]{Items: items, Total: total, Offset: offset, Limit: limit},
+		Counts: counts,
+	})
 }
 
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {

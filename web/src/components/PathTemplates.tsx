@@ -77,15 +77,26 @@ export function PathTemplates({
               <span className="text-[12.5px] font-medium text-ink">{slot.label}</span>
               <span className="font-mono text-[10.5px] text-ink-mute">{slot.key}</span>
               <span className="text-[10.5px] text-ink-mute">{slot.desc}</span>
-              {(tpl.trim() !== '' && tpl !== fallback) || (allowEmpty && tpl !== '') ? (
-                <button
-                  className="ml-auto inline-flex items-center gap-1 text-[10.5px] text-ink-mute transition-colors hover:text-accent-ink"
-                  onClick={() => update(slot.key, allowEmpty ? '' : fallback)}
-                  title={allowEmpty ? '改用全局默认' : '恢复默认'}
-                >
-                  <RotateCcw size={10} /> {allowEmpty ? '用全局默认' : '恢复默认'}
-                </button>
-              ) : null}
+              <div className="ml-auto inline-flex items-center gap-2">
+                {fallback && tpl.trim() === '' ? (
+                  <button
+                    className="inline-flex items-center gap-1 text-[10.5px] text-ink-mute transition-colors hover:text-accent-ink"
+                    onClick={() => update(slot.key, fallback)}
+                    title="把默认模板填进输入框，再按需修改"
+                  >
+                    <Braces size={10} /> 填入默认
+                  </button>
+                ) : null}
+                {(tpl.trim() !== '' && tpl !== fallback) || (allowEmpty && tpl !== '') ? (
+                  <button
+                    className="inline-flex items-center gap-1 text-[10.5px] text-ink-mute transition-colors hover:text-accent-ink"
+                    onClick={() => update(slot.key, allowEmpty ? '' : fallback)}
+                    title={allowEmpty ? '改用全局默认' : '恢复默认'}
+                  >
+                    <RotateCcw size={10} /> {allowEmpty ? '用全局默认' : '恢复默认'}
+                  </button>
+                ) : null}
+              </div>
             </div>
             <input
               ref={(node) => {

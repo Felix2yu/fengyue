@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Check,
   Clapperboard,
+  GitMerge,
   Heart,
   LayoutGrid,
   List,
@@ -35,6 +36,7 @@ import {
   Drawer,
   Empty,
   Field,
+  Modal,
   IconButton,
   PageToolbar,
   SearchField,
@@ -119,6 +121,11 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const number = params.get('number') ?? '';
   const contentType = params.get('type') ?? '';
   const actor = params.get('actor') ?? '';
+  const tag = params.get('tag') ?? '';
+  const studio = params.get('studio') ?? '';
+  const publisher = params.get('publisher') ?? '';
+  const series = params.get('series') ?? '';
+  const director = params.get('director') ?? '';
   const favorite = params.get('favorite') ?? '';
   const sort = params.get('sort') || 'updated_at';
   const order = params.get('order') || 'desc';
@@ -130,6 +137,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const setNumber = (value: string) => setParams({ number: value, offset: undefined });
   const setContentType = (value: string) => setParams({ type: value, offset: undefined });
   const setActor = (value: string) => setParams({ actor: value, offset: undefined });
+  const setTag = (value: string) => setParams({ tag: value, offset: undefined });
   const setFavorite = (value: string) => setParams({ favorite: value, offset: undefined });
   const setSort = (value: string) => setParams({ sort: value });
   const setOrder = (value: string) => setParams({ order: value });
@@ -147,6 +155,9 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const [selectMode, setSelectMode] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [importing, setImporting] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [mergeTarget, setMergeTarget] = useState<number | null>(null);
+  const [mergeRescrape, setMergeRescrape] = useState(false);
   const confirm = useConfirm();
   const limit = 24;
 
@@ -165,6 +176,11 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
           number,
           content_type: contentType,
           actor,
+          tag,
+          studio,
+          publisher,
+          series,
+          director,
           favorite: favorite === '' ? undefined : favorite === 'true',
           sort_by: sort,
           order,
@@ -179,7 +195,23 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
         .catch((err: Error) => notify(err.message));
     }, 160);
     return () => clearTimeout(timer);
-  }, [search, number, contentType, actor, favorite, sort, order, offset, refresh, notify]);
+  }, [
+    search,
+    number,
+    contentType,
+    actor,
+    tag,
+    studio,
+    publisher,
+    series,
+    director,
+    favorite,
+    sort,
+    order,
+    offset,
+    refresh,
+    notify,
+  ]);
 
   useEffect(() => {
     if (selected === null) {
@@ -308,6 +340,33 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
     }
   };
 
+  const mergeItems = async () => {
+    const chosen = [...picked];
+    if (chosen.length !== 2 || mergeTarget === null) return;
+    const source = chosen.find((id) => id !== mergeTarget);
+    if (source === undefined) return;
+    try {
+      const res = await api<{ changed: number }>('/api/metadata/merge', {
+        method: 'POST',
+        body: JSON.stringify({
+          target_id: mergeTarget,
+          source_id: source,
+          rescrape: mergeRescrape,
+        }),
+      });
+      notify(
+        mergeRescrape ? '已合并条目并重新刮削目标' : `已合并条目，迁移 ${res.changed} 个字段关系`,
+      );
+      setMerging(false);
+      setMergeTarget(null);
+      setMergeRescrape(false);
+      exitSelect();
+      reload();
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
+
   const batchScrape = async () => {
     if (picked.size === 0) return;
     try {
@@ -381,6 +440,15 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
           placeholder="演员"
           className="w-full sm:w-24"
         />
+        <input
+          value={tag}
+          onChange={(e) => {
+            setTag(e.target.value);
+            setOffset(0);
+          }}
+          placeholder="标签"
+          className="w-full sm:w-24"
+        />
         <select
           value={contentType}
           onChange={(e) => {
@@ -425,6 +493,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             <option value="release_date">发行日期</option>
             <option value="number">番号</option>
             <option value="title">标题</option>
+            <option value="score">评分</option>
           </select>
           <IconButton
             title="切换排序方向"
@@ -612,6 +681,17 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             </Button>
             <Button size="sm" disabled={picked.size === 0} onClick={() => void batchScrape()}>
               <RefreshCw size={12} /> 重新刮削
+            </Button>
+            <Button
+              size="sm"
+              disabled={picked.size !== 2}
+              title="选中恰好两条后合并"
+              onClick={() => {
+                setMergeTarget([...picked][0] ?? null);
+                setMerging(true);
+              }}
+            >
+              <GitMerge size={12} /> 合并
             </Button>
             <Button
               size="sm"
@@ -977,6 +1057,57 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
         </Drawer>
       )}
 
+      {merging && (
+        <Modal
+          title="合并两条目"
+          onClose={() => setMerging(false)}
+          footer={
+            <>
+              <Button onClick={() => setMerging(false)}>取消</Button>
+              <Button variant="primary" onClick={() => void mergeItems()}>
+                确认合并
+              </Button>
+            </>
+          }
+        >
+          <p className="mb-3 text-[11.5px] leading-5 text-ink-mute">
+            选择保留的目标条目；来源的关系、标签与时间线会迁到目标，来源条目删除。此操作不可撤销。
+          </p>
+          <div className="flex flex-col gap-2">
+            {[...picked].map((id) => {
+              const item = items.find((entry) => entry.id === id);
+              if (!item) return null;
+              return (
+                <label
+                  key={id}
+                  className={`choice flex items-center gap-2 ${mergeTarget === id ? 'choice--active' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="merge-target"
+                    checked={mergeTarget === id}
+                    onChange={() => setMergeTarget(id)}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12px] text-ink">
+                      {item.number} · {item.title || '未刮削'}
+                    </span>
+                    <span className="block text-[10.5px] text-ink-mute">#{item.id}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <label className="mt-3 flex items-center gap-2 text-[11.5px] text-ink-soft">
+            <input
+              type="checkbox"
+              checked={mergeRescrape}
+              onChange={(e) => setMergeRescrape(e.target.checked)}
+            />
+            合并后重新刮削目标（补齐来源缺失的站点）
+          </label>
+        </Modal>
+      )}
       {confirm.element}
       {importing && (
         <BatchImportModal notify={notify} onClose={() => setImporting(false)} onDone={reload} />

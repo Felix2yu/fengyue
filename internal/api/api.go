@@ -146,7 +146,15 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		next.ServeHTTP(sw, r)
 		if !strings.HasPrefix(r.URL.Path, "/api/events") {
-			log.Printf("%s %s %d %s", r.Method, r.URL.Path, sw.status, time.Since(start).Round(time.Millisecond))
+			line := fmt.Sprintf("%s %s %d %s", r.Method, r.URL.Path, sw.status, time.Since(start).Round(time.Millisecond))
+			log.Printf("%s", line)
+			level := "info"
+			if sw.status >= 500 {
+				level = "error"
+			} else if sw.status >= 400 {
+				level = "warn"
+			}
+			s.store.AppendAppLog(level, "api", line, 0)
 		}
 	})
 }

@@ -5,8 +5,12 @@ import { BatchImportModal } from './components/BatchImport';
 import { ThemePicker } from './components/ThemePicker';
 import { Button, Spinner } from './components/ui';
 import { navGroups, navItems, settingsItem, type Tab } from './nav';
+import ActorsPage from './pages/ActorsPage';
+import CategoriesPage from './pages/CategoriesPage';
 import FeedsPage from './pages/FeedsPage';
 import LibrariesPage from './pages/LibrariesPage';
+import LogsPage from './pages/LogsPage';
+import NetworkPage from './pages/NetworkPage';
 import MediaPage from './pages/MediaPage';
 import MetadataPage from './pages/MetadataPage';
 import OverviewPage from './pages/OverviewPage';
@@ -112,8 +116,11 @@ export default function App() {
     return () => clearInterval(timer);
   }, [ready, needsLogin]);
 
-  const navigate = (next: Tab) => {
-    if (next !== tab) window.history.pushState(null, '', `/${next}`);
+  const navigate = (next: Tab, query?: string) => {
+    const path = `/${next}${query ? `?${query}` : ''}`;
+    if (path !== `${window.location.pathname}${window.location.search}`) {
+      window.history.pushState(null, '', path);
+    }
     setTab(next);
     setSidebarOpen(false);
   };
@@ -285,12 +292,16 @@ export default function App() {
 
         <div className="min-h-0 flex-1 overflow-hidden p-4 lg:p-6">
           {tab === 'overview' && <OverviewPage notify={notify} onNavigate={navigate} />}
+          {tab === 'categories' && <CategoriesPage notify={notify} onNavigate={navigate} />}
+          {tab === 'actors' && <ActorsPage notify={notify} />}
           {tab === 'metadata' && <MetadataPage notify={notify} />}
           {tab === 'media' && <MediaPage notify={notify} />}
           {tab === 'libraries' && <LibrariesPage notify={notify} />}
           {tab === 'tasks' && <TasksPage notify={notify} />}
           {tab === 'feeds' && <FeedsPage notify={notify} />}
           {tab === 'schedules' && <SchedulesPage notify={notify} />}
+          {tab === 'logs' && <LogsPage notify={notify} />}
+          {tab === 'network' && <NetworkPage notify={notify} />}
           {tab === 'settings' && (
             <SettingsPage notify={notify} themeMode={themeMode} onThemeChange={setThemeMode} />
           )}
