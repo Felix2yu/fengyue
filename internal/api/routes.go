@@ -22,6 +22,7 @@ func (s *Server) routes() {
 	m.HandleFunc("PATCH /api/libraries/{id}", s.handleUpdateLibrary)
 	m.HandleFunc("DELETE /api/libraries/{id}", s.handleDeleteLibrary)
 	m.HandleFunc("POST /api/libraries/{id}/scan", s.handleScanLibrary)
+	m.HandleFunc("POST /api/libraries/{id}/activity", s.handleLibraryActivity)
 	m.HandleFunc("POST /api/libraries/{id}/organize", s.handleOrganizeLibrary)
 
 	m.HandleFunc("GET /api/media", s.handleListMedia)
@@ -35,7 +36,10 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/metadata/batch", s.handleMetadataBatch)
 	m.HandleFunc("POST /api/metadata/merge", s.handleMergeMetadata)
 	m.HandleFunc("GET /api/metadata/{id}", s.handleGetMetadata)
+	m.HandleFunc("GET /api/metadata/{id}/cover", s.handleMetadataCover)
+	m.HandleFunc("POST /api/metadata/{id}/cover/refresh", s.handleRefreshCover)
 	m.HandleFunc("PATCH /api/metadata/{id}", s.handlePatchMetadata)
+	m.HandleFunc("POST /api/metadata/{id}/adopt-source", s.handleAdoptSource)
 	m.HandleFunc("DELETE /api/metadata/{id}", s.handleDeleteMetadata)
 	m.HandleFunc("PUT /api/metadata/{id}/locks", s.handleMetadataLocks)
 	m.HandleFunc("POST /api/metadata/{id}/comments", s.handleAddComment)

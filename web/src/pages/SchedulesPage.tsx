@@ -83,7 +83,7 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
           <span className="font-semibold text-ink">{items.length}</span> 条定时计划
         </span>
         <span className="hidden text-[11px] text-ink-mute sm:inline">
-          由 cron 驱动，到点自动向队列投递任务
+          定时扫描仅在库有活动且目录变化时才入队，避免唤醒休眠硬盘
         </span>
         <Button
           variant="primary"
@@ -102,6 +102,15 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
           <Plus size={14} /> 新建计划
         </Button>
       </PageToolbar>
+
+      <div className="panel-flat px-4 py-3 text-[11.5px] leading-5 text-ink-mute">
+        定时扫描不会主动读休眠的媒体库硬盘：只有应用先浏览过该库目录、或对其中文件执行过扫描 / 整理
+        / 刮削，并且目录指纹变化时才入队。外部改动后请手动扫描一次，或调用
+        <code className="mx-1 font-mono text-ink-soft">
+          POST /api/libraries/&#123;id&#125;/activity
+        </code>
+        标记活动。
+      </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {items.length === 0 ? (

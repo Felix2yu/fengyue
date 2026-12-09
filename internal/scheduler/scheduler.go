@@ -5,9 +5,11 @@ package scheduler
 import (
 	"encoding/json"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/libraryscan"
 	"github.com/Felix2yu/fengyue/internal/model"
 	"github.com/Felix2yu/fengyue/internal/store"
 	"github.com/Felix2yu/fengyue/internal/task"
@@ -91,7 +93,9 @@ func (s *Scheduler) tickSchedules() {
 		if !due {
 			continue
 		}
-		if _, err := s.engine.Enqueue(sc.TaskType, sc.Payload, 0, model.NoID()); err != nil {
+		if sc.TaskType == "scan_library" {
+			s.enqueueDueLibraryScans(sc)
+		} else if _, err := s.engine.Enqueue(sc.TaskType, sc.Payload, 0, model.NoID()); err != nil {
 			log.Printf("计划任务 %s 入队失败: %v", sc.Name, err)
 			continue
 		}
@@ -104,6 +108,65 @@ func (s *Scheduler) tickSchedules() {
 }
 
 // tickFeeds 让订阅的 interval_min 真正生效：到期且队列里没有在跑的拉取任务时入队。
+// enqueueDueLibraryScans 只在库被应用访问过且目录指纹变化时入队。
+// 定时器本身不读媒体库目录，休眠盘保持休眠。
+func (s *Scheduler) enqueueDueLibraryScans(sc model.Schedule) {
+	cfg, err := s.store.GetSettings()
+	if err != nil {
+		log.Printf("读取热配置失败: %v", err)
+		return
+	}
+	exts := map[string]bool{}
+	for _, ext := range cfg.MediaExtensions {
+		exts[strings.ToLower(ext)] = true
+	}
+	libs, err := s.store.ListLibraries()
+	if err != nil {
+		log.Printf("读取媒体库失败: %v", err)
+		return
+	}
+	if id := scheduleLibraryID(sc.Payload); id > 0 {
+		filtered := []model.Library{}
+		for _, lib := range libs {
+			if lib.ID == id {
+				filtered = append(filtered, lib)
+			}
+		}
+		libs = filtered
+	}
+	for _, lib := range libs {
+		due, err := libraryscan.Due(s.store, lib, exts)
+		if err != nil {
+			log.Printf("检查媒体库 %s 变化失败: %v", lib.Name, err)
+			continue
+		}
+		if !due {
+			continue
+		}
+		payload := map[string]any{"library_id": lib.ID}
+		raw, _ := json.Marshal(payload)
+		active, err := s.store.HasActiveTaskWithPayload("scan_library", string(raw))
+		if err != nil || active {
+			continue
+		}
+		if _, err := s.engine.Enqueue("scan_library", payload, 0, model.NoID()); err != nil {
+			log.Printf("计划任务 %s 入队失败: %v", sc.Name, err)
+		}
+	}
+}
+
+func scheduleLibraryID(payload model.JSONMap) int64 {
+	switch v := payload["library_id"].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	}
+	return 0
+}
+
 func (s *Scheduler) tickFeeds() {
 	feeds, err := s.store.ListFeeds()
 	if err != nil {

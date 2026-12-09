@@ -613,6 +613,15 @@ button:disabled {
   max-width: 860px;
 }
 
+/* 片库详情：居中宽版，约为侧栏的两倍，让来源对比表不必横向挤压。 */
+.overlay__panel--detail {
+  width: min(1440px, calc(100vw - 48px));
+  max-width: min(1440px, calc(100vw - 48px));
+  height: 92vh;
+  margin: auto;
+  border-radius: 12px;
+}
+
 .overlay__panel--side {
   width: 100%;
   max-width: 760px;

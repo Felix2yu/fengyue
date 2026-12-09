@@ -3,8 +3,11 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -259,5 +262,122 @@ func TestOrganizeLibraryEnqueuesEachFileOnce(t *testing.T) {
 	}
 	if second.Queued != 0 || second.Skipped != 1 {
 		t.Fatalf("second = %+v", second)
+	}
+}
+
+func TestAdoptSourceAndManualSource(t *testing.T) {
+	s, handler := newTestServer(t)
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	postJSON := func(path, body string) *httptest.ResponseRecorder {
+		return request(http.MethodPost, path, body)
+	}
+	m := &model.Metadata{
+		Number: "ABC-123", Title: "原始标题",
+		Raw: model.RawMap{
+			"site-a": {"title": "原名", "score": 8.5},
+			"site-b": {"title": "翻译名"},
+		},
+		FieldSources: model.StringMap{"title": "site-a"},
+	}
+	id, err := s.store.UpsertMetadata(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/metadata/" + strconv.FormatInt(id, 10)
+
+	w := postJSON(base+"/adopt-source", `{"field":"title","site":"site-b"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("adopt = %d %s", w.Code, w.Body.String())
+	}
+	got, err := s.store.GetMetadata(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "翻译名" || got.FieldSources["title"] != "site-b" || !got.IsLocked("title") {
+		t.Fatalf("adopt 结果 = %q, %v, %v", got.Title, got.FieldSources, got.LockedFields)
+	}
+
+	// 采用不存在的来源字段应被拒绝，不能污染现有值。
+	w = postJSON(base+"/adopt-source", `{"field":"title","site":"missing"}`)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing site = %d %s", w.Code, w.Body.String())
+	}
+	w = postJSON(base+"/adopt-source", `{"field":"plot","site":"site-a"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("missing field value = %d %s", w.Code, w.Body.String())
+	}
+
+	// 手工编辑标记来源，避免「采用来源」列继续显示上一次刮削的站点。
+	w = request(http.MethodPatch, base, `{"title":"我改的标题"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch = %d %s", w.Code, w.Body.String())
+	}
+	got, err = s.store.GetMetadata(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "我改的标题" || got.FieldSources["title"] != "manual" {
+		t.Fatalf("手工编辑结果 = %q, %v", got.Title, got.FieldSources)
+	}
+}
+
+func TestMetadataCoverPrefersLocalFiles(t *testing.T) {
+	s, handler := newTestServer(t)
+	libID, err := s.store.CreateLibrary(&model.Library{Name: "movies", RootPath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	poster := filepath.Join(dir, "poster.jpg")
+	var img bytes.Buffer
+	if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 600, 900))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(poster, img.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := &model.Metadata{
+		Number: "ABC-123", PosterURL: "https://example.invalid/poster.jpg",
+		ThumbURL: "https://example.invalid/thumb.jpg",
+	}
+	id, err := s.store.UpsertMetadata(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.UpsertMediaFile(&model.MediaFile{
+		Path: filepath.Join(dir, "ABC-123.mp4"), LibraryID: libID,
+		MetadataID: model.SomeID(id), Size: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/metadata/"+strconv.FormatInt(id, 10)+"/cover", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("cover = %d %s", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/") {
+		t.Fatalf("content type = %q", ct)
+	}
+	if !bytes.HasPrefix(w.Body.Bytes(), []byte("RIFF")) || !bytes.Contains(w.Body.Bytes()[:12], []byte("WEBP")) {
+		t.Fatalf("cover 应为 WebP，前 12 字节 = %q", w.Body.Bytes()[:12])
+	}
+
+	// 第二次请求应命中缓存，不再读取媒体目录：删掉原图后仍能出图。
+	if err := os.Remove(poster); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
+		"/api/metadata/"+strconv.FormatInt(id, 10)+"/cover", nil))
+	if w.Code != http.StatusOK || !bytes.HasPrefix(w.Body.Bytes(), []byte("RIFF")) {
+		t.Fatalf("cached cover = %d %s", w.Code, w.Body.String())
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/Felix2yu/fengyue/internal/resource"
 	"github.com/Felix2yu/fengyue/internal/store"
 	"github.com/Felix2yu/fengyue/internal/task"
+	"github.com/Felix2yu/fengyue/internal/thumbnail"
 	webfs "github.com/Felix2yu/fengyue/internal/web"
 )
 
@@ -29,6 +30,7 @@ type Server struct {
 	store      *store.Store
 	engine     *task.Engine
 	resources  *resource.Store
+	thumbnails *thumbnail.Service
 	token      string
 	imageToken string
 	mux        *http.ServeMux
@@ -38,8 +40,9 @@ type Server struct {
 func New(cfg config.Config, st *store.Store, engine *task.Engine) (*Server, error) {
 	s := &Server{
 		cfg: cfg, store: st, engine: engine,
-		resources: resource.New(st, cfg.DataDir),
-		mux:       http.NewServeMux(),
+		resources:  resource.New(st, cfg.DataDir),
+		thumbnails: thumbnail.New(st, cfg.DataDir),
+		mux:        http.NewServeMux(),
 	}
 	var err error
 	s.token, err = credential(cfg.Token, filepath.Join(cfg.DataDir, "token"), "API")

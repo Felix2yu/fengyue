@@ -218,12 +218,30 @@ func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	_ = s.store.MarkLibraryActivity(id)
 	taskID, err := s.enqueue("scan_library", map[string]any{"library_id": id}, 5)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})
+}
+
+func (s *Server) handleLibraryActivity(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := s.store.GetLibrary(id); err != nil {
+		writeError(w, http.StatusNotFound, "媒体库不存在")
+		return
+	}
+	if err := s.store.MarkLibraryActivity(id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // handleOrganizeLibrary 为该库已登记的全部文件入队整理任务。
@@ -317,6 +335,9 @@ func (s *Server) handleScrape(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "number 或 media_file_id 必填")
 		return
 	}
+	if req.MediaFileID > 0 {
+		s.markMediaActivity(req.MediaFileID)
+	}
 	if req.Number != "" {
 		number := parsing.NormalizeNumber(req.Number)
 		if number == "" {
@@ -366,12 +387,21 @@ func (s *Server) handleOrganize(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "media_file_id 必填")
 		return
 	}
+	s.markMediaActivity(req.MediaFileID)
 	taskID, err := s.enqueue("organize", map[string]any{"media_file_id": req.MediaFileID}, 5)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})
+}
+
+func (s *Server) markMediaActivity(mediaFileID int64) {
+	f, err := s.store.GetMediaFile(mediaFileID)
+	if err != nil || f == nil {
+		return
+	}
+	_ = s.store.MarkLibraryActivity(f.LibraryID)
 }
 
 func (s *Server) handleCleanup(w http.ResponseWriter, _ *http.Request) {

@@ -248,6 +248,21 @@ CREATE TABLE IF NOT EXISTS actor_user_tags (
   tag_id INTEGER NOT NULL REFERENCES user_tags(id) ON DELETE CASCADE,
   PRIMARY KEY(actor_id, tag_id)
 );
+CREATE TABLE IF NOT EXISTS thumbnails (
+  metadata_id INTEGER PRIMARY KEY REFERENCES metadata(id) ON DELETE CASCADE,
+  source_key TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  mime_type TEXT NOT NULL DEFAULT 'image/webp',
+  width INTEGER NOT NULL DEFAULT 0,
+  height INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS library_scan_state (
+  library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+  signature TEXT NOT NULL DEFAULT '',
+  last_activity_at TEXT NOT NULL DEFAULT '',
+  last_check_at TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS app_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   level TEXT NOT NULL DEFAULT 'info',
@@ -258,6 +273,10 @@ CREATE TABLE IF NOT EXISTS app_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_app_logs_at ON app_logs(id DESC);
 `
+
+func nowNano() string {
+	return time.Now().UTC().Format(time.RFC3339Nano)
+}
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
 

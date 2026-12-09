@@ -141,20 +141,26 @@ export function Overlay({
   onClose,
   side,
   wide,
+  centered,
 }: {
   children: ReactNode;
   onClose: () => void;
   side?: boolean;
   wide?: boolean;
+  centered?: boolean;
 }) {
   useOverlay(onClose);
   return (
     <div className="overlay" role="presentation">
       <div className="overlay__backdrop" onClick={onClose} aria-hidden />
       <div
-        className={`overlay__panel ${side ? 'overlay__panel--side' : 'overlay__panel--center'} ${
-          wide && !side ? 'overlay__panel--wide' : ''
-        }`}
+        className={`overlay__panel ${
+          centered
+            ? 'overlay__panel--detail'
+            : side
+              ? 'overlay__panel--side'
+              : 'overlay__panel--center'
+        } ${wide && !side && !centered ? 'overlay__panel--wide' : ''}`}
       >
         {children}
       </div>
@@ -201,15 +207,17 @@ export function Drawer({
   onClose,
   footer,
   wide = true,
+  centered = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   footer?: ReactNode;
   wide?: boolean;
+  centered?: boolean;
 }) {
   return (
-    <Overlay onClose={onClose} side wide={wide}>
+    <Overlay onClose={onClose} side={!centered} wide={wide} centered={centered}>
       <OverlayHeader title={title} onClose={onClose} />
       <div className="modal-body">{children}</div>
       {footer && <div className="modal-footer">{footer}</div>}

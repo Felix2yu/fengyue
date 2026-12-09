@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/libraryscan"
 	"github.com/Felix2yu/fengyue/internal/model"
 	"github.com/Felix2yu/fengyue/internal/parsing"
 	"github.com/Felix2yu/fengyue/internal/scrape"
@@ -158,6 +159,12 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 			}
 			result["missing"] = result["missing"].(int) + removed
 			log(fmt.Sprintf("回收已消失文件的索引: %d 条", removed))
+		}
+		// 扫描完成后落指纹；下一次计划任务据此判断目录是否真的变动。
+		if sig, err := libraryscan.Signature(root, exts); err == nil {
+			if err := e.store.MarkLibraryChecked(lib.ID, sig); err != nil {
+				log(fmt.Sprintf("保存媒体库 %s 指纹失败: %v", lib.Name, err))
+			}
 		}
 		scanned++
 	}

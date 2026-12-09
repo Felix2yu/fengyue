@@ -30,6 +30,9 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   GET  /api/stats                  全局计数（片库/文件/库/订阅/任务）
   GET  /api/metadata               分页浏览番号条目
   GET  /api/metadata/{id}          条目详情（含 raw 与来源）
+  GET  /api/metadata/{id}/cover    封面图：WebP 缓存/本地资源/媒体目录优先，远程回退
+  POST /api/metadata/{id}/cover/refresh 清除该条目的 WebP 封面缓存
+  POST /api/libraries/{id}/activity 标记媒体库磁盘已活动（外部改盘后调用）
   GET  /api/media?library_id=&content_type=
                                    媒体文件索引（含关联番号）
   GET  /api/tasks?status=failed    查询任务状态
@@ -49,6 +52,7 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   POST /api/metadata/batch/scrape  {"ids":[1,2]} 批量重新刮削
   POST /api/metadata/batch         {"ids":[1],"action":"favorite|unfavorite|delete"}
   POST /api/metadata/merge         {"target_id":1,"source_id":2,"rescrape":false}
+  POST /api/metadata/{id}/adopt-source {"field":"title","site":"javdb"} 采用来源快照并锁定字段
   POST /api/actors                 {"name":"演员名"} 建档
   PATCH /api/actors/{id}           编辑演员资料
   POST /api/actors/{id}/scrape     演员刮削入队
@@ -181,6 +185,12 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	if !s.pathAllowed(abs) {
 		writeError(w, http.StatusForbidden, "路径不在安全目录内")
 		return
+	}
+	// 目录浏览确实访问了媒体盘，标记为活动；定时器据此决定是否值得检查变化。
+	if libs, err := s.store.LibrariesForPath(abs); err == nil {
+		for _, lib := range libs {
+			_ = s.store.MarkLibraryActivity(lib.ID)
+		}
 	}
 	entries, err := os.ReadDir(abs)
 	if err != nil {

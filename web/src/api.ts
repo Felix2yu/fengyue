@@ -221,6 +221,11 @@ export function imageUrl(url: string): string {
   return url ? `/api/proxy?url=${encodeURIComponent(url)}` : '';
 }
 
+// 片库封面优先取本地缓存 / 媒体目录同级图片，端点内部再回退到远程代理。
+export function coverUrl(id: number): string {
+  return `/api/metadata/${id}/cover`;
+}
+
 // 评分以 scores.primary 为准（人工修改写的就是它），旧数据可能只有站点键。
 export function scoreValue(scores: Record<string, unknown> | undefined): string {
   if (!scores) return '';

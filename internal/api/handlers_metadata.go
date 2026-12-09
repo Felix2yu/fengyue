@@ -210,12 +210,76 @@ func (s *Server) handlePatchMetadata(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	m.ApplyFields(fields, nil, true)
+	changed := m.ApplyFields(fields, nil, true)
+	if len(changed) > 0 {
+		if m.FieldSources == nil {
+			m.FieldSources = model.StringMap{}
+		}
+		for _, field := range changed {
+			m.FieldSources[field] = "manual"
+		}
+	}
 	if err := s.store.UpdateMetadata(m); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
+}
+
+// handleAdoptSource 把某个来源快照里的字段值写入条目，并锁定该字段。
+// 锁定是必要的：否则下次刮削会按全局优先级重新覆盖，用户的选择留不住。
+func (s *Server) handleAdoptSource(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var req struct {
+		Field string `json:"field"`
+		Site  string `json:"site"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	allowed := false
+	for _, field := range model.EditableFields {
+		if field == req.Field {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		writeError(w, http.StatusBadRequest, "不支持按来源采用的字段")
+		return
+	}
+	m, err := s.store.GetMetadata(id)
+	if err != nil || m == nil {
+		writeError(w, http.StatusNotFound, "条目不存在")
+		return
+	}
+	siteData, ok := m.Raw[req.Site]
+	if !ok {
+		writeError(w, http.StatusNotFound, "该条目没有此来源的快照")
+		return
+	}
+	value, ok := siteData[req.Field]
+	if !ok || model.Empty(value) {
+		writeError(w, http.StatusBadRequest, "该来源没有这个字段的值")
+		return
+	}
+	changed := m.ApplyFields(map[string]any{req.Field: value}, model.StringMap{req.Field: req.Site}, true)
+	if len(changed) == 0 {
+		writeError(w, http.StatusBadRequest, "字段值无效")
+		return
+	}
+	if err := s.store.UpdateMetadata(m); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"item": m, "field": req.Field, "site": req.Site,
+	})
 }
 
 func (s *Server) handleDeleteMetadata(w http.ResponseWriter, r *http.Request) {

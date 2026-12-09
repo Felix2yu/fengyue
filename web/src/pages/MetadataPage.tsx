@@ -20,7 +20,7 @@ import {
 import {
   ApiError,
   api,
-  imageUrl,
+  coverUrl,
   query,
   scoreValue,
   shortTime,
@@ -279,6 +279,20 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
         body: JSON.stringify(changed),
       });
       notify('已保存并锁定本次写入的字段');
+      reload();
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
+
+  const adoptSource = async (field: string, site: string) => {
+    if (!detail) return;
+    try {
+      await api(`/api/metadata/${detail.item.id}/adopt-source`, {
+        method: 'POST',
+        body: JSON.stringify({ field, site }),
+      });
+      notify(`已采用 ${site} 的${fieldLabels[field] ?? field}，字段已锁定`);
       reload();
     } catch (err) {
       notify((err as Error).message);
@@ -545,9 +559,9 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                     <div className="flex h-full items-center justify-center text-ink-mute/65">
                       <Clapperboard size={30} />
                     </div>
-                    {(item.thumb_url || item.poster_url) && (
+                    {(item.thumb_url || item.poster_url || item.fanart.length > 0) && (
                       <img
-                        src={imageUrl(item.thumb_url || item.poster_url)}
+                        src={coverUrl(item.id)}
                         alt=""
                         loading="lazy"
                         onError={(e) => {
@@ -737,6 +751,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
       {detail && (
         <Drawer
           title={`${detail.item.number} · ${detail.item.title || '未刮削'}`}
+          centered
           onClose={() => {
             setSelected(null);
             setDetail(null);
@@ -768,9 +783,11 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
               <div className="flex h-full items-center justify-center text-ink-mute/65">
                 <Clapperboard size={26} />
               </div>
-              {(detail.item.poster_url || detail.item.thumb_url) && (
+              {(detail.item.poster_url ||
+                detail.item.thumb_url ||
+                detail.item.fanart.length > 0) && (
                 <img
-                  src={imageUrl(detail.item.poster_url || detail.item.thumb_url)}
+                  src={coverUrl(detail.item.id)}
                   alt=""
                   onError={(e) => {
                     e.currentTarget.style.display = 'none';
@@ -781,6 +798,20 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             </div>
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  title="清除本机 WebP 封面缓存，下次打开时重新从来源读取"
+                  onClick={() =>
+                    void enqueue(
+                      `/api/metadata/${detail.item.id}/cover/refresh`,
+                      {},
+                      '封面缓存已清除',
+                    )
+                  }
+                  className="rounded-md border border-line px-1.5 py-0.5 text-[10.5px] text-ink-mute transition-colors hover:border-accent-ink/40 hover:text-accent-ink"
+                >
+                  刷新封面缓存
+                </button>
                 <Badge tone={contentTypeTone(detail.item.content_type)}>
                   {contentTypeLabel[detail.item.content_type] ?? detail.item.content_type}
                 </Badge>
@@ -899,7 +930,10 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
 
           <div className="panel-flat mb-4 overflow-hidden">
             <div className="border-b border-line px-4 py-3">
-              <SectionTitle>来源对比</SectionTitle>
+              <SectionTitle right={<Badge>点「采用」锁定字段</Badge>}>来源对比</SectionTitle>
+              <p className="mt-1 text-[11px] text-ink-mute">
+                采用后该字段会锁定，后续刮削不再覆盖；解锁后重新按全局字段优先级取值。
+              </p>
             </div>
             <div className="overflow-x-auto">
               <table className="table-base text-[12px]">
@@ -921,17 +955,45 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                       <tr key={field}>
                         <td className="text-ink-soft">{fieldLabels[field]}</td>
                         <td className="text-accent-ink">
-                          {detail.item.field_sources?.[field] ?? '-'}
+                          {detail.item.field_sources?.[field] === 'manual'
+                            ? '手工编辑'
+                            : (detail.item.field_sources?.[field] ?? '-')}
                         </td>
                         {Object.keys(detail.item.raw ?? {}).map((site) => {
                           const value = detail.item.raw?.[site]?.[field];
+                          const adopted = detail.item.field_sources?.[field] === site;
+                          const text =
+                            value === undefined || value === null
+                              ? '-'
+                              : Array.isArray(value)
+                                ? value.join(', ')
+                                : String(value);
                           return (
-                            <td key={site} className="max-w-40 truncate text-ink-mute">
-                              {value === undefined || value === null
-                                ? '-'
-                                : Array.isArray(value)
-                                  ? value.join(', ')
-                                  : String(value)}
+                            <td key={site} className="max-w-48">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`min-w-0 flex-1 truncate ${
+                                    adopted ? 'text-accent-ink' : 'text-ink-mute'
+                                  }`}
+                                  title={text}
+                                >
+                                  {text}
+                                </span>
+                                {text !== '-' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void adoptSource(field, site)}
+                                    className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                                      adopted
+                                        ? 'border-accent-ink/40 bg-accent-ink/10 text-accent-ink'
+                                        : 'border-line text-ink-mute hover:border-accent-ink/40 hover:text-accent-ink'
+                                    }`}
+                                    title={`采用 ${site} 的${fieldLabels[field] ?? field}并锁定该字段`}
+                                  >
+                                    {adopted ? '已采用' : '采用'}
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           );
                         })}
