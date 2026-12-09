@@ -3,6 +3,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -42,7 +43,14 @@ type Engine struct {
 }
 
 func New(cfg config.Config, st *store.Store) *Engine {
-	res := resource.New(st, cfg.DataDir)
+	// UA 每次下载时从热配置读取，设置页改完立即生效。
+	res := resource.New(st, cfg.DataDir, func(ctx context.Context) string {
+		settings, err := st.GetSettings(ctx)
+		if err != nil {
+			return ""
+		}
+		return settings.Scraping.ResolveUserAgent()
+	})
 	scraper := scrape.New(st, cfg.DataDir)
 	if cfg.CDPURL != "" {
 		if err := scraper.ConfigureCDP(cfg.CDPURL); err != nil {
@@ -219,6 +227,17 @@ func (e *Engine) run(t *model.Task) {
 	}
 	result, err := e.handle(ctx, t, log)
 	if err != nil {
+		// 关键字段缺失属于「有产出但不完整」，与硬失败分开落库，
+		// 避免把半成品冒充成 success，也避免和彻底失败共用同一种处理口径。
+		var incomplete *incompleteError
+		if errors.As(err, &incomplete) {
+			log("不完整: " + incomplete.Error())
+			e.store.AppendAppLog(ctx, "warn", "worker", fmt.Sprintf("任务 #%d 结果不完整: %s", t.ID, incomplete.Error()), t.ID)
+			if finishErr := e.store.FinishTask(ctx, t.ID, "partial", result, incomplete.Error()); finishErr != nil {
+				fmt.Printf("写任务终态失败: %v\n", finishErr)
+			}
+			return
+		}
 		log("失败: " + err.Error())
 		e.store.AppendAppLog(ctx, "error", "worker", fmt.Sprintf("任务 #%d 失败: %s", t.ID, err.Error()), t.ID)
 		if finishErr := e.store.FinishTask(ctx, t.ID, "failed", result, err.Error()); finishErr != nil {

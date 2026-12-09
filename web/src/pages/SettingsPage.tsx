@@ -360,6 +360,16 @@ export default function SettingsPage({
                 className="w-full"
               />
             </Field>
+            <Field label="请求 UA" hint="留空自动跟随 CDP 浏览器真实 UA；填写则固定使用">
+              <input
+                type="text"
+                value={draft.scraping.user_agent ?? ''}
+                onChange={(event) => patchScraping({ user_agent: event.target.value })}
+                placeholder="留空 = 自动跟随 CDP"
+                spellCheck={false}
+                className="w-full font-mono text-[11px]"
+              />
+            </Field>
             <Field label="worker 数" hint="同时执行几个任务">
               <input
                 type="number"

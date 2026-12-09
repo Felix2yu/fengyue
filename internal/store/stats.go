@@ -12,6 +12,7 @@ type Stats struct {
 	Schedules int `json:"schedules"`
 	Pending   int `json:"pending"`
 	Running   int `json:"running"`
+	Partial   int `json:"partial"`
 	Failed    int `json:"failed"`
 }
 
@@ -26,11 +27,12 @@ func (s *Store) GetStats(ctx context.Context, favoriteTag string) (Stats, error)
 		(SELECT count(*) FROM schedules),
 		(SELECT count(*) FROM tasks WHERE status='pending'),
 		(SELECT count(*) FROM tasks WHERE status='running'),
+		(SELECT count(*) FROM tasks WHERE status='partial'),
 		(SELECT count(*) FROM tasks WHERE status='failed'),
 		(SELECT count(*) FROM metadata m WHERE EXISTS(
 			SELECT 1 FROM metadata_user_tags mut JOIN user_tags ut ON ut.id=mut.tag_id
 			WHERE mut.metadata_id=m.id AND ut.name=?))`, favoriteTag).
 		Scan(&st.Metadata, &st.Media, &st.Libraries, &st.Feeds, &st.Schedules,
-			&st.Pending, &st.Running, &st.Failed, &st.Favorites)
+			&st.Pending, &st.Running, &st.Partial, &st.Failed, &st.Favorites)
 	return st, err
 }

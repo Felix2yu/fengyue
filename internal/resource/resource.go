@@ -15,22 +15,37 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/config"
 	"github.com/Felix2yu/fengyue/internal/model"
 	"github.com/Felix2yu/fengyue/internal/store"
 )
+
+// UserAgentFunc 按热配置返回当前出站 UA；返回空串时回落默认值。
+// 用函数而不是字符串，是为了让设置页改完 UA 后不用重启服务。
+type UserAgentFunc func(ctx context.Context) string
 
 type Store struct {
 	store  *store.Store
 	dir    string
 	client *http.Client
+	ua     UserAgentFunc
 }
 
-func New(st *store.Store, dataDir string) *Store {
+func New(st *store.Store, dataDir string, ua UserAgentFunc) *Store {
 	dir := filepath.Join(dataDir, "resources")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		log.Printf("创建资源目录失败: %v", err)
 	}
-	return &Store{store: st, dir: dir, client: &http.Client{Timeout: 30 * time.Second}}
+	return &Store{store: st, dir: dir, client: &http.Client{Timeout: 30 * time.Second}, ua: ua}
+}
+
+func (s *Store) userAgent(ctx context.Context) string {
+	if s.ua != nil {
+		if ua := strings.TrimSpace(s.ua(ctx)); ua != "" {
+			return ua
+		}
+	}
+	return config.DefaultUserAgent
 }
 
 // Acquire 下载并登记资源；同一 URL 只落一份字节。
@@ -63,7 +78,12 @@ func (s *Store) acquire(ctx context.Context, rawURL string, imageOnly bool) (*mo
 	if err != nil {
 		return nil, fmt.Errorf("构造资源请求失败: %w", err)
 	}
-	req.Header.Set("User-Agent", "fengyue/1.0")
+	// 多数图床会拦截脚本 UA 或空 Referer：javbus 等站点的图片在缺少浏览器头时直接 403。
+	// Referer 只填图片自身的 origin，不伪造其他站点页面，避免把请求伪装成别家引用。
+	req.Header.Set("User-Agent", s.userAgent(ctx))
+	if parsed, err := url.Parse(rawURL); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		req.Header.Set("Referer", parsed.Scheme+"://"+parsed.Host+"/")
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("下载资源失败: %w", err)

@@ -38,6 +38,7 @@ interface Stats {
   schedules: number;
   pending: number;
   running: number;
+  partial: number;
   failed: number;
 }
 
@@ -50,6 +51,7 @@ const emptyStats: Stats = {
   schedules: 0,
   pending: 0,
   running: 0,
+  partial: 0,
   failed: 0,
 };
 
@@ -103,6 +105,7 @@ export default function OverviewPage({
         schedules: stats.schedules,
         pending: stats.pending,
         running: stats.running,
+        partial: stats.partial,
         failed: stats.failed,
       });
     }
@@ -205,7 +208,12 @@ export default function OverviewPage({
       key: 'failed',
       label: '失败任务',
       value: stats.failed,
-      hint: stats.failed > 0 ? '需要人工处理' : '暂无异常',
+      hint:
+        stats.partial > 0
+          ? `另有 ${stats.partial} 个结果不完整`
+          : stats.failed > 0
+            ? '需要人工处理'
+            : '暂无异常',
       icon: TriangleAlert,
       tab: 'tasks',
     },
@@ -250,9 +258,19 @@ export default function OverviewPage({
   const statusTone = (status: string): Tone => {
     if (status === 'success') return 'green';
     if (status === 'running') return 'blue';
+    if (status === 'partial') return 'amber';
     if (status === 'failed') return 'rose';
     if (status === 'canceled') return 'amber';
     return 'slate';
+  };
+
+  const statusLabel: Record<string, string> = {
+    pending: '排队中',
+    running: '运行中',
+    success: '成功',
+    partial: '不完整',
+    failed: '失败',
+    canceled: '已取消',
   };
 
   return (
@@ -478,7 +496,7 @@ export default function OverviewPage({
                   {shortTime(task.created_at)}
                 </span>
                 <Badge tone={statusTone(task.status)} dot>
-                  {task.status}
+                  {statusLabel[task.status] ?? task.status}
                 </Badge>
               </button>
             ))}

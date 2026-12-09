@@ -28,6 +28,7 @@ const statusTone: Record<string, Tone> = {
   pending: 'slate',
   running: 'blue',
   success: 'green',
+  partial: 'amber',
   failed: 'rose',
   canceled: 'amber',
 };
@@ -36,6 +37,7 @@ const statusLabel: Record<string, string> = {
   pending: '排队中',
   running: '运行中',
   success: '成功',
+  partial: '不完整',
   failed: '失败',
   canceled: '已取消',
 };
@@ -55,6 +57,7 @@ const summaryItems = [
   { key: 'running', label: '运行中', color: 'var(--tone-blue-ink)' },
   { key: 'pending', label: '排队中', color: 'var(--tone-slate-ink)' },
   { key: 'success', label: '成功', color: 'var(--tone-green-ink)' },
+  { key: 'partial', label: '不完整', color: 'var(--tone-amber-ink)' },
   { key: 'failed', label: '失败', color: 'var(--tone-rose-ink)' },
   { key: 'canceled', label: '已取消', color: 'var(--tone-amber-ink)' },
 ];
@@ -214,6 +217,7 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
           <option value="pending">排队中</option>
           <option value="running">运行中</option>
           <option value="success">成功</option>
+          <option value="partial">不完整</option>
           <option value="failed">失败</option>
           <option value="canceled">已取消</option>
         </select>

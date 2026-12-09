@@ -48,6 +48,8 @@ func (s *Server) handleNetworkCheck(w http.ResponseWriter, r *http.Request) {
 			add(networkCheck{Name: name, Type: typ, Target: target, Error: err.Error()})
 			return
 		}
+		// 网络自检是用户主动触发的连通性探测，保留自我标识便于源站排障；
+		// 它不参与刮削与资源下载，因此不套用伪装 UA。
 		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; FengyueNetworkCheck/1.0)")
 		resp, err := client.Do(req)
 		latency := time.Since(start).Milliseconds()

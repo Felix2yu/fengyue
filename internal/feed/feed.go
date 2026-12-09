@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/config"
 	"github.com/Felix2yu/fengyue/internal/model"
 	"github.com/Felix2yu/fengyue/internal/parsing"
 	"github.com/Felix2yu/fengyue/internal/store"
@@ -22,6 +23,15 @@ type Service struct {
 
 func New(st *store.Store) *Service {
 	return &Service{store: st, client: &http.Client{Timeout: 30 * time.Second}}
+}
+
+// userAgent 让订阅拉取复用全局 UA 配置；读取失败时回落默认值，
+// 不因为一个展示性参数把整个拉取判失败。
+func (s *Service) userAgent(ctx context.Context) string {
+	if settings, err := s.store.GetSettings(ctx); err == nil {
+		return settings.Scraping.ResolveUserAgent()
+	}
+	return config.DefaultUserAgent
 }
 
 type rssDoc struct {
@@ -71,7 +81,7 @@ func (s *Service) Fetch(ctx context.Context, feedID int64, enqueue func(number, 
 	if err != nil {
 		return result, err
 	}
-	req.Header.Set("User-Agent", "fengyue/1.0")
+	req.Header.Set("User-Agent", s.userAgent(ctx))
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return result, fmt.Errorf("拉取订阅失败: %w", err)

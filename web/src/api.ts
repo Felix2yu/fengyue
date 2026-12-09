@@ -157,6 +157,7 @@ export interface Settings {
     concurrency: number;
     timeout_sec: number;
     auto_organize: boolean;
+    user_agent: string;
   };
   worker: { concurrency: number; poll_ms: number };
   feature_tags: { favorite: string };

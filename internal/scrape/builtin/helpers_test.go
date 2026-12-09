@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/config"
 	"github.com/gorilla/websocket"
 )
 
@@ -50,6 +51,76 @@ func TestNewClientRejectsTypedNilRenderer(t *testing.T) {
 	client := NewClient(http.DefaultClient, renderer, time.Second)
 	if client.Renderer() != nil {
 		t.Fatal("typed nil 渲染器应被归一为 nil")
+	}
+}
+
+// CDP 渲染时覆盖的 UA 必须与直连一致，platform 也要跟着 UA 走，
+// 否则浏览器侧会同时暴露「被改过的 userAgent」和「真实的 navigator.platform」。
+func TestUAProfileMatchesUserAgent(t *testing.T) {
+	tests := []struct {
+		ua               string
+		platform         string
+		metadataPlatform string
+		major            string
+	}{
+		{config.DefaultUserAgent, "Linux x86_64", "Linux", "131"},
+		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36", "Win32", "Windows", "124"},
+		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", "MacIntel", "macOS", "130"},
+		{"curl/8.0", "Linux x86_64", "Linux", ""},
+	}
+	for _, tc := range tests {
+		platform, metadataPlatform, major := uaProfile(tc.ua)
+		if platform != tc.platform || metadataPlatform != tc.metadataPlatform || major != tc.major {
+			t.Fatalf("uaProfile(%q) = (%q,%q,%q), want (%q,%q,%q)",
+				tc.ua, platform, metadataPlatform, major, tc.platform, tc.metadataPlatform, tc.major)
+		}
+	}
+}
+
+func TestUAMetadataFollowsMajorVersion(t *testing.T) {
+	metadata := uaMetadata(config.DefaultUserAgent)
+	if metadata == nil {
+		t.Fatal("Chrome UA 应生成 UA-CH metadata")
+	}
+	if metadata["fullVersion"] != "131.0.0.0" {
+		t.Fatalf("fullVersion = %v", metadata["fullVersion"])
+	}
+	brands, ok := metadata["brands"].([]map[string]string)
+	if !ok || len(brands) != 3 {
+		t.Fatalf("brands = %v", metadata["brands"])
+	}
+	if brands[1]["brand"] != "Chromium" || brands[1]["version"] != "131" {
+		t.Fatalf("brands 版本应与 UA 一致，实际 %v", brands)
+	}
+	if got := uaMetadata("curl/8.0"); got != nil {
+		t.Fatalf("无法解析版本时不应伪造 metadata，实际 %v", got)
+	}
+}
+
+// 内置来源的 UA 必须来自热配置，清空时回落默认值而不是沿用旧值。
+func TestClientUsesConfiguredUserAgent(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("User-Agent")
+		_, _ = w.Write([]byte("<html><body>ok</body></html>"))
+	}))
+	defer server.Close()
+
+	client := NewClient(http.DefaultClient, nil, time.Second)
+	client.SetUserAgent("custom-agent/1.0")
+	if _, err := client.GetText(context.Background(), server.URL, nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got != "custom-agent/1.0" {
+		t.Fatalf("UA = %q, want custom-agent/1.0", got)
+	}
+
+	client.SetUserAgent("  ")
+	if _, err := client.GetText(context.Background(), server.URL, nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got != config.DefaultUserAgent {
+		t.Fatalf("空 UA 应回落默认值，实际 %q", got)
 	}
 }
 

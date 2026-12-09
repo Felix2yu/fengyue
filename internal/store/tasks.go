@@ -146,7 +146,7 @@ func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]model.Task, int,
 
 // TaskStatusCounts 返回全部任务的状态分布，供任务页展示队列进度；不受列表筛选影响。
 func (s *Store) TaskStatusCounts(ctx context.Context) (map[string]int, error) {
-	out := map[string]int{"pending": 0, "running": 0, "success": 0, "failed": 0, "canceled": 0}
+	out := map[string]int{"pending": 0, "running": 0, "success": 0, "partial": 0, "failed": 0, "canceled": 0}
 	rows, err := s.DB.QueryContext(ctx, `SELECT status, count(*) FROM tasks GROUP BY status`)
 	if err != nil {
 		return nil, err
@@ -187,7 +187,7 @@ func (s *Store) DeleteTasks(ctx context.Context, ids []int64) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	q := `DELETE FROM tasks WHERE id IN (` + placeholders(len(ids)) + `) AND status IN ('success','failed','canceled')`
+	q := `DELETE FROM tasks WHERE id IN (` + placeholders(len(ids)) + `) AND status IN ('success','partial','failed','canceled')`
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
@@ -212,8 +212,9 @@ func (s *Store) RetryTask(ctx context.Context, id int64) (int64, error) {
 		// 不存在必须报错：返回 (0, nil) 会让调用方把「没做任何事」记成成功。
 		return 0, fmt.Errorf("任务不存在: %d", id)
 	}
-	if t.Status != "failed" {
-		return 0, fmt.Errorf("只有失败任务可以重试")
+	// 不完整任务通常只是缺字段，重试可能补全，因此与失败任务一并允许重试。
+	if t.Status != "failed" && t.Status != "partial" {
+		return 0, fmt.Errorf("只有失败或不完整的任务可以重试")
 	}
 	return s.EnqueueTask(ctx, t.Type, t.Payload, t.Priority, t.ParentID, "pending")
 }

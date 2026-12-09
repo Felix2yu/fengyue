@@ -121,6 +121,11 @@ func NewFetcher(c *Client) *Fetcher {
 	return &Fetcher{client: c}
 }
 
+// SetUserAgent 把热配置里的 UA 透传给底层客户端；空串回落默认值。
+func (f *Fetcher) SetUserAgent(ua string) {
+	f.client.SetUserAgent(ua)
+}
+
 // Fetch 抓取单站字段；站点不存在时返回明确错误，未命中时返回 nil 字段与 nil 错误。
 func (f *Fetcher) Fetch(ctx context.Context, id string, q Query) (map[string]any, error) {
 	s, ok := Get(id)

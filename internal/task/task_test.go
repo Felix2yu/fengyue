@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,7 +22,7 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	source := `{"title":"测试标题","release_date":"2025-01-02","studio":"STUDIO","actors":["演员A"],"tags":["标签"],"plot":"简介"}`
+	source := `{"title":"测试标题","release_date":"2025-01-02","studio":"STUDIO","actors":["演员A"],"tags":["标签"],"plot":"简介","thumb_url":"http://example.test/cover.jpg"}`
 	if err := os.WriteFile(filepath.Join(dataDir, "sources", "ABC-123.json"), []byte(source), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +47,9 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 		}
 	}
 	settings.Sources = local
+	// 测试不下载远程图片：封面字段用于完整度判定即可，不必真的联网。
+	settings.Scraping.DownloadPoster = false
+	settings.Scraping.DownloadFanart = false
 	if err := st.SaveSettings(context.Background(), settings); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +143,7 @@ func TestMoveUsesTargetRoot(t *testing.T) {
 		}
 	}
 	if err := os.WriteFile(filepath.Join(dataDir, "sources", "ABC-124.json"),
-		[]byte(`{"title":"目标位置测试","release_date":"2025-01-02","studio":"STUDIO"}`), 0o644); err != nil {
+		[]byte(`{"title":"目标位置测试","release_date":"2025-01-02","studio":"STUDIO","actors":["演员A"],"thumb_url":"http://example.test/cover2.jpg"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	video := filepath.Join(mediaDir, "ABC-124 [1080p].mkv")
@@ -162,6 +166,8 @@ func TestMoveUsesTargetRoot(t *testing.T) {
 		}
 	}
 	settings.Sources = local
+	settings.Scraping.DownloadPoster = false
+	settings.Scraping.DownloadFanart = false
 	if err := st.SaveSettings(context.Background(), settings); err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +215,54 @@ func TestMoveUsesTargetRoot(t *testing.T) {
 	}
 	if _, err := e.organizer.Organize(context.Background(), files[0].ID, log); err == nil {
 		t.Fatal("move 模式缺少目标位置时仍完成整理")
+	}
+}
+
+func TestScrapeMarksIncompleteWhenKeyFieldsMissing(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	if err := os.MkdirAll(filepath.Join(dataDir, "sources"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "sources", "INC-001.json"),
+		[]byte(`{"title":"只有标题"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(context.Background(), dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	settings, err := st.GetSettings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := make([]config.Source, 0, 1)
+	for _, source := range settings.Sources {
+		if source.ID == "local" {
+			local = append(local, source)
+		}
+	}
+	settings.Sources = local
+	settings.Scraping.DownloadPoster = false
+	settings.Scraping.DownloadFanart = false
+	if err := st.SaveSettings(context.Background(), settings); err != nil {
+		t.Fatal(err)
+	}
+	e := New(config.Config{DataDir: dataDir}, st)
+	result, err := e.handleScrape(context.Background(), &model.Task{
+		ID: 1, Type: "scrape", Payload: model.JSONMap{"number": "INC-001"},
+	}, func(string) {})
+	var incomplete *incompleteError
+	if !errors.As(err, &incomplete) {
+		t.Fatalf("缺少封面等关键字段时应判为不完整，实际 err = %v", err)
+	}
+	if complete, _ := result["complete"].(bool); complete {
+		t.Fatalf("complete 应为 false, result = %v", result)
+	}
+	missing, _ := result["missing"].([]string)
+	if len(missing) != 4 {
+		t.Fatalf("应缺少封面/发行日期/片商/演员，实际 = %v", missing)
 	}
 }
 

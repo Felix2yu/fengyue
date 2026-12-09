@@ -231,6 +231,8 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 		useCache = boolField(t.Payload, "use_cache")
 	}
 	log(fmt.Sprintf("刮削 %s（缓存=%t）", number, useCache))
+	// 缓存判定必须在合并本轮 raw 之前完成，否则「本轮有产出」会掩盖「本轮其实没抓到字段」。
+	hadCache := useCache && len(m.Raw) > 0
 	results := e.scraper.FetchAll(ctx, number, m.ContentType, useCache, m.Raw)
 	fields, sources, raw, scores := scrape.Aggregate(results, cfg, m.ContentType)
 	for site, data := range raw {
@@ -286,20 +288,51 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 		}
 	}
 	errs := []string{}
+	sourcesOK, sourcesMissed := 0, 0
 	for _, r := range results {
-		if r.Err != nil {
+		switch {
+		case r.Err != nil:
 			errs = append(errs, r.SiteID+": "+r.Err.Error())
+		case len(r.Fields) > 0:
+			sourcesOK++
+		default:
+			sourcesMissed++
 		}
 	}
+	quality := scrape.AssessCompleteness(m)
 	summary := model.JSONMap{
 		"number": number, "sites": len(results), "fields": len(fields),
 		"metadata_id": m.ID, "errors": errs,
+		// 把来源成败与字段完整度都写进结果：仅凭 errors 为空无法判断这轮到底抓到了什么。
+		"sources_ok": sourcesOK, "sources_missed": sourcesMissed, "sources_failed": len(errs),
+		"complete": quality.Complete, "missing": quality.Missing,
 	}
-	// 一个来源都没成功就不该记 success，否则失败会被界面伪装成成功。
+	// 来源全部报错时本轮没有任何产出，必须记失败，不能让旧数据把它伪装成成功。
 	if len(results) > 0 && len(errs) == len(results) {
 		return summary, fmt.Errorf("全部 %d 个来源抓取失败: %s", len(errs), strings.Join(errs, "; "))
 	}
+	// 缓存命中时本轮可以跳过全部来源；没有缓存兜底却一个字段都没拿到，同样算失败。
+	if len(fields) == 0 && !hadCache {
+		if len(results) == 0 {
+			return summary, fmt.Errorf("没有可用的启用来源")
+		}
+		return summary, fmt.Errorf("全部 %d 个来源均未取得 %s 的元数据", len(results), number)
+	}
+	// 拿到数据但关键字段（标题/封面等）不全时，落为「不完整」而不是成功。
+	if !quality.Complete {
+		return summary, &incompleteError{Missing: quality.Missing}
+	}
 	return summary, nil
+}
+
+// incompleteError 表示刮削有产出但关键字段缺失。它不是硬失败：
+// 任务终态应落为 partial，让界面能直接提示「不完整」而不是笼统地显示成功。
+type incompleteError struct {
+	Missing []string
+}
+
+func (e *incompleteError) Error() string {
+	return "刮削结果不完整，缺少: " + strings.Join(e.Missing, "、")
 }
 
 func (e *Engine) handleOrganize(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {

@@ -12,14 +12,18 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/config"
 	"golang.org/x/text/encoding/htmlindex"
 )
 
-const defaultUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
-
+// metaCharsetRE 匹配 HTML 里声明的字符集，供非 UTF-8 页面转码。
 var metaCharsetRE = regexp.MustCompile(`(?i)<meta[^>]+charset=["']?([a-z0-9_-]+)`)
+
+// defaultAcceptLanguage 同时用于直连请求与 CDP 的 UA 覆盖，避免两处声明不同语言偏好。
+const defaultAcceptLanguage = "zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7"
 
 // HTTPStatusError 让适配器区分「站点没有该番号」(404) 与真实的获取失败。
 type HTTPStatusError struct {
@@ -44,6 +48,8 @@ type Client struct {
 	doer     Doer
 	renderer Renderer
 	timeout  time.Duration
+	// ua 由热配置注入；原子值让运行中修改 UA 不必重建客户端。
+	ua atomic.Pointer[string]
 }
 
 // NewClient 创建客户端；doer 为 nil 时使用 http.DefaultClient。
@@ -62,6 +68,23 @@ func NewClient(d Doer, r Renderer, timeout time.Duration) *Client {
 		}
 	}
 	return &Client{doer: d, renderer: r, timeout: timeout}
+}
+
+// SetUserAgent 设置出站 UA；空串回落默认浏览器标识。
+// 热配置每次任务前读取，改完下一次请求即生效。
+func (c *Client) SetUserAgent(ua string) {
+	ua = strings.TrimSpace(ua)
+	if ua == "" {
+		ua = config.DefaultUserAgent
+	}
+	c.ua.Store(&ua)
+}
+
+func (c *Client) userAgent() string {
+	if p := c.ua.Load(); p != nil {
+		return *p
+	}
+	return config.DefaultUserAgent
 }
 
 // Renderer 返回当前配置的外部渲染器，未配置时为 nil。
@@ -94,7 +117,7 @@ func (c *Client) GetBytes(ctx context.Context, pageURL string, headers, cookies 
 	if err != nil {
 		return nil, err
 	}
-	applyRequest(req, headers, cookies)
+	c.applyRequest(req, headers, cookies)
 	resp, err := c.doer.Do(req)
 	if err != nil {
 		return nil, err
@@ -148,7 +171,7 @@ func (c *Client) getRaw(ctx context.Context, method, pageURL string, headers, co
 	if err != nil {
 		return "", err
 	}
-	applyRequest(req, headers, cookies)
+	c.applyRequest(req, headers, cookies)
 	resp, err := c.doer.Do(req)
 	if err != nil {
 		return "", err
@@ -164,9 +187,10 @@ func (c *Client) getRaw(ctx context.Context, method, pageURL string, headers, co
 	return decodeBody(raw, resp.Header.Get("Content-Type"))
 }
 
-func applyRequest(req *http.Request, headers, cookies map[string]string) {
-	req.Header.Set("User-Agent", defaultUA)
-	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7")
+func (c *Client) applyRequest(req *http.Request, headers, cookies map[string]string) {
+	req.Header.Set("User-Agent", c.userAgent())
+	req.Header.Set("Accept-Language", defaultAcceptLanguage)
+	// 来源级自定义头最后应用，允许单个站点覆盖 UA（例如需要特定 App 标识的接口）。
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

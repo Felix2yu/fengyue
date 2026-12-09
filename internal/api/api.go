@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -88,7 +89,13 @@ func (s *Server) loginAllowed(r *http.Request) bool {
 func New(cfg config.Config, st *store.Store, engine *task.Engine) (*Server, error) {
 	s := &Server{
 		cfg: cfg, store: st, engine: engine,
-		resources:  resource.New(st, cfg.DataDir),
+		resources: resource.New(st, cfg.DataDir, func(ctx context.Context) string {
+			settings, err := st.GetSettings(ctx)
+			if err != nil {
+				return ""
+			}
+			return settings.Scraping.ResolveUserAgent()
+		}),
 		thumbnails: thumbnail.New(st, cfg.DataDir),
 		mux:        http.NewServeMux(),
 		loginGate:  newLoginGate(),

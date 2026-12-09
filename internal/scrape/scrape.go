@@ -39,7 +39,18 @@ type Service struct {
 	client  *http.Client
 	builtin *builtin.Fetcher
 	cdp     *builtin.CDPRenderer
+
+	// CDP 浏览器 UA 的本地缓存：容器升级后最多一个 TTL 就能跟上。
+	uaMu    sync.Mutex
+	uaValue string
+	uaOK    bool
+	uaAt    time.Time
 }
+
+const (
+	cdpUserAgentTTL     = 10 * time.Minute
+	cdpUserAgentFailTTL = time.Minute
+)
 
 func New(st *store.Store, dataDir string) *Service {
 	s := &Service{
@@ -75,6 +86,64 @@ type templateData struct {
 	Actor       string
 	ContentType string
 	TimeoutSec  int
+	UserAgent   string
+}
+
+// userAgent 返回本次请求应使用的 UA，配置为空时回落默认值。
+func (d templateData) userAgent() string {
+	if ua := strings.TrimSpace(d.UserAgent); ua != "" {
+		return ua
+	}
+	return config.DefaultUserAgent
+}
+
+// resolveUserAgent 决定 Go 直连请求的 UA：
+//   - 显式配置：原样使用；
+//   - 留空或 auto：跟随 CDP 浏览器的真实 UA（按 TTL 刷新）；
+//   - 读不到浏览器 UA：沿用上次结果，最后退回内置兜底。
+//
+// 这样浏览器容器升级后，Go 请求不会长期停留在某个手填的旧版本号上。
+func (s *Service) resolveUserAgent(ctx context.Context, configured string) string {
+	configured = strings.TrimSpace(configured)
+	if configured != "" && !strings.EqualFold(configured, config.UserAgentAuto) {
+		return configured
+	}
+	if s.cdp == nil {
+		return config.DefaultUserAgent
+	}
+
+	s.uaMu.Lock()
+	cached, ok, at := s.uaValue, s.uaOK, s.uaAt
+	s.uaMu.Unlock()
+	ttl := cdpUserAgentTTL
+	if !ok {
+		ttl = cdpUserAgentFailTTL
+	}
+	if !at.IsZero() && time.Since(at) < ttl {
+		if cached != "" {
+			return cached
+		}
+		return config.DefaultUserAgent
+	}
+
+	refreshCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ua, err := s.cdp.BrowserUserAgent(refreshCtx)
+	if err != nil || ua == "" {
+		// 失败也记时间，避免 CDP 暂时不可达时每个任务都白等 3 秒。
+		s.uaMu.Lock()
+		s.uaOK, s.uaAt = false, time.Now()
+		s.uaMu.Unlock()
+		if cached != "" {
+			return cached
+		}
+		return config.DefaultUserAgent
+	}
+
+	s.uaMu.Lock()
+	s.uaValue, s.uaOK, s.uaAt = ua, true, time.Now()
+	s.uaMu.Unlock()
+	return ua
 }
 
 // FetchAll 并发请求所有命中来源，按配置顺序返回结果。
@@ -83,7 +152,16 @@ func (s *Service) FetchAll(ctx context.Context, number, contentType string, useC
 	if err != nil {
 		return []Result{{Err: err}}
 	}
-	data := templateData{Number: number, ContentType: contentType, TimeoutSec: cfg.Scraping.TimeoutSec}
+	ua := s.resolveUserAgent(ctx, cfg.Scraping.UserAgent)
+	// 写回进程级运行时值，让图片下载与订阅拉取复用同一个 UA。
+	config.SetRuntimeUserAgent(ua)
+	data := templateData{Number: number, ContentType: contentType, TimeoutSec: cfg.Scraping.TimeoutSec, UserAgent: ua}
+	// 内置来源共用同一个客户端，UA 从这里统一下发，避免每个适配器各写一套。
+	s.builtin.SetUserAgent(ua)
+	// CDP 渲染与直连请求用同一个 UA，否则同一 IP 会同时出现两种浏览器标识。
+	if s.cdp != nil {
+		s.cdp.SetUserAgent(ua)
+	}
 	type job struct {
 		idx int
 		src config.Source
@@ -125,7 +203,13 @@ func (s *Service) FetchActor(ctx context.Context, name string) []Result {
 	if err != nil {
 		return []Result{{Err: err}}
 	}
-	data := templateData{Actor: name, ContentType: "actor", TimeoutSec: cfg.Scraping.TimeoutSec}
+	ua := s.resolveUserAgent(ctx, cfg.Scraping.UserAgent)
+	config.SetRuntimeUserAgent(ua)
+	data := templateData{Actor: name, ContentType: "actor", TimeoutSec: cfg.Scraping.TimeoutSec, UserAgent: ua}
+	s.builtin.SetUserAgent(ua)
+	if s.cdp != nil {
+		s.cdp.SetUserAgent(ua)
+	}
 	results := []Result{}
 	for _, src := range cfg.Sources {
 		if !src.Enabled || (src.Type != "file" && src.Type != "http") {
@@ -189,6 +273,10 @@ func (s *Service) fetchActorOne(ctx context.Context, src config.Source, data tem
 	}
 	for k, v := range src.Headers {
 		req.Header.Set(k, v)
+	}
+	// 自定义 HTTP 来源默认也带统一 UA；来源自己配了 User-Agent 时以配置为准。
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", data.userAgent())
 	}
 	client := *s.client
 	client.Timeout = timeDuration(data.TimeoutSec)
@@ -318,6 +406,10 @@ func (s *Service) fetchOne(ctx context.Context, src config.Source, data template
 		}
 		for k, v := range src.Headers {
 			req.Header.Set(k, v)
+		}
+		// 自定义 HTTP 来源默认也带统一 UA；来源自己配了 User-Agent 时以配置为准。
+		if req.Header.Get("User-Agent") == "" {
+			req.Header.Set("User-Agent", data.userAgent())
 		}
 		client := *s.client
 		client.Timeout = timeDuration(data.TimeoutSec)
@@ -498,6 +590,39 @@ func firstKey(m model.JSONMap, order []string) string {
 		return keys[0]
 	}
 	return ""
+}
+
+// Completeness 表示刮削落到条目后的关键字段完整度。
+// 关键字段缺失时任务不应被当作完全成功，界面需要明确提示「不完整」。
+type Completeness struct {
+	Complete bool     `json:"complete"`
+	Missing  []string `json:"missing"`
+}
+
+// completenessChecks 是判断一次刮削是否完整的关键字段。
+// 封面按「海报或缩略图至少有一个」计算：网格、封面缓存与整理落盘都会用缩略图兜底。
+var completenessChecks = []struct {
+	label   string
+	present func(*model.Metadata) bool
+}{
+	{"标题", func(m *model.Metadata) bool { return strings.TrimSpace(m.Title) != "" }},
+	{"封面", func(m *model.Metadata) bool {
+		return strings.TrimSpace(m.PosterURL) != "" || strings.TrimSpace(m.ThumbURL) != ""
+	}},
+	{"发行日期", func(m *model.Metadata) bool { return strings.TrimSpace(m.ReleaseDate) != "" }},
+	{"片商", func(m *model.Metadata) bool { return strings.TrimSpace(m.Studio) != "" }},
+	{"演员", func(m *model.Metadata) bool { return len(m.Actors) > 0 }},
+}
+
+// AssessCompleteness 评估条目的关键字段是否齐全，并给出缺失字段的中文名。
+func AssessCompleteness(m *model.Metadata) Completeness {
+	missing := make([]string, 0, len(completenessChecks))
+	for _, check := range completenessChecks {
+		if m == nil || !check.present(m) {
+			missing = append(missing, check.label)
+		}
+	}
+	return Completeness{Complete: len(missing) == 0, Missing: missing}
 }
 
 func containsString(list []string, want string) bool {

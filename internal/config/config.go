@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode"
 )
 
@@ -30,14 +31,56 @@ type Source struct {
 	TimeoutSec   int               `json:"timeout_sec,omitempty"`
 }
 
+// DefaultUserAgent 是最终兜底 UA，只在既没有显式配置、也读不到 CDP 浏览器 UA 时使用。
+// 它不随容器升级而更新，因此默认行为是「跟随 CDP 浏览器」，而不是长期固定这个版本号。
+const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
+// UserAgentAuto 是「跟随 CDP 浏览器真实 UA」的显式写法；留空等价于 auto。
+const UserAgentAuto = "auto"
+
+var runtimeUserAgent atomic.Pointer[string]
+
+// SetRuntimeUserAgent 记录从 CDP 浏览器实测到的 UA。
+// 由刮削层在读取热配置后写入，供资源下载与订阅拉取复用，避免三处各算一套。
+func SetRuntimeUserAgent(ua string) {
+	ua = strings.TrimSpace(ua)
+	if ua == "" {
+		runtimeUserAgent.Store(nil)
+		return
+	}
+	runtimeUserAgent.Store(&ua)
+}
+
+// RuntimeUserAgent 返回最近一次实测到的浏览器 UA，未知时为空。
+func RuntimeUserAgent() string {
+	if p := runtimeUserAgent.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
 // ScrapingSettings 控制刮削与资源下载。
 type ScrapingSettings struct {
-	DownloadPoster bool `json:"download_poster"`
-	DownloadFanart bool `json:"download_fanart"`
-	UseCache       bool `json:"use_cache"`
-	Concurrency    int  `json:"concurrency"`
-	TimeoutSec     int  `json:"timeout_sec"`
-	AutoOrganize   bool `json:"auto_organize"`
+	DownloadPoster bool   `json:"download_poster"`
+	DownloadFanart bool   `json:"download_fanart"`
+	UseCache       bool   `json:"use_cache"`
+	Concurrency    int    `json:"concurrency"`
+	TimeoutSec     int    `json:"timeout_sec"`
+	AutoOrganize   bool   `json:"auto_organize"`
+	UserAgent      string `json:"user_agent"`
+}
+
+// ResolveUserAgent 返回本次出站请求应使用的 UA：
+// 显式配置优先；留空或 auto 时跟随 CDP 浏览器实测值；都没有才用内置兜底。
+func (s ScrapingSettings) ResolveUserAgent() string {
+	ua := strings.TrimSpace(s.UserAgent)
+	if ua != "" && !strings.EqualFold(ua, UserAgentAuto) {
+		return ua
+	}
+	if runtime := RuntimeUserAgent(); runtime != "" {
+		return runtime
+	}
+	return DefaultUserAgent
 }
 
 // WorkerSettings 控制任务队列消费。
@@ -136,6 +179,7 @@ func DefaultSettings() Settings {
 			UseCache:       true,
 			Concurrency:    4,
 			TimeoutSec:     20,
+			UserAgent:      "", // 留空 = 跟随 CDP 浏览器真实 UA
 		},
 		Worker:          WorkerSettings{Concurrency: 2, PollMS: 300},
 		FeatureTags:     FeatureTags{Favorite: "favorite"},
@@ -192,6 +236,8 @@ func (s *Settings) Normalize() {
 	if s.Scraping.TimeoutSec < 1 {
 		s.Scraping.TimeoutSec = 20
 	}
+	// 老配置没有 user_agent 字段时保持为空，语义是「跟随 CDP 浏览器」；
+	// 直接填默认值会把旧版本号永久固化，浏览器容器升级后反而不一致。
 	if s.Worker.Concurrency < 1 {
 		s.Worker.Concurrency = 2
 	}

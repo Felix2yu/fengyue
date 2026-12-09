@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/config"
 	"github.com/gorilla/websocket"
 )
 
@@ -19,7 +23,15 @@ type CDPRenderer struct {
 	endpoint string
 	client   *http.Client
 	timeout  time.Duration
+	// ua 与 Go 直连共用同一套 UA；浏览器渲染前会覆盖默认的 HeadlessChrome 标识，
+	// 避免同一 IP 下出现「Go 请求自称 Chrome、浏览器请求自称 HeadlessChrome」。
+	ua atomic.Pointer[string]
 }
+
+// uaOverrideWarned 让「CDP 不支持 UA 覆盖」只告警一次，避免每个页面刷屏。
+var uaOverrideWarned atomic.Bool
+
+var uaChromeRE = regexp.MustCompile(`Chrome/(\d+)`)
 
 // NewCDPRenderer 解析 FENGYUE_CDP_URL；空地址返回 nil 表示不启用渲染。
 func NewCDPRenderer(raw string) (*CDPRenderer, error) {
@@ -50,6 +62,120 @@ func (r *CDPRenderer) Render(ctx context.Context, pageURL string, cookies map[st
 		return "", err
 	}
 	return r.renderWithWebSocket(ctx, wsURL, pageURL, cookies)
+}
+
+// SetUserAgent 与直连客户端共用同一个 UA；空串回落默认浏览器标识。
+func (r *CDPRenderer) SetUserAgent(ua string) {
+	ua = strings.TrimSpace(ua)
+	if ua == "" {
+		ua = config.DefaultUserAgent
+	}
+	r.ua.Store(&ua)
+}
+
+func (r *CDPRenderer) userAgent() string {
+	if p := r.ua.Load(); p != nil {
+		return *p
+	}
+	return config.DefaultUserAgent
+}
+
+// BrowserUserAgent 读取浏览器自身的 UA（/json/version），并去掉 HeadlessChrome 标记。
+// 浏览器容器升级后返回值会跟着变；刮削层用它来同步 Go 直连请求，
+// 避免把几年前手填的版本号长期固定在配置里。
+func (r *CDPRenderer) BrowserUserAgent(ctx context.Context) (string, error) {
+	if !strings.HasPrefix(r.endpoint, "http://") && !strings.HasPrefix(r.endpoint, "https://") {
+		return "", fmt.Errorf("CDP 端点不是 HTTP 地址，无法读取 /json/version")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.endpoint+"/json/version", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("读取 CDP 版本失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("CDP /json/version 返回 %s", resp.Status)
+	}
+	var info struct {
+		UserAgent string `json:"User-Agent"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
+		return "", fmt.Errorf("解析 CDP 版本失败: %w", err)
+	}
+	ua := sanitizeUserAgent(info.UserAgent)
+	if ua == "" {
+		return "", fmt.Errorf("CDP 未返回 User-Agent")
+	}
+	return ua, nil
+}
+
+// sanitizeUserAgent 去掉 HeadlessChrome 标记：headless-shell 的 UA 本身就是
+// 自动化特征，直接照搬会让直连请求和浏览器一起暴露为 headless。
+func sanitizeUserAgent(ua string) string {
+	ua = strings.TrimSpace(ua)
+	return strings.ReplaceAll(ua, "HeadlessChrome/", "Chrome/")
+}
+
+// applyUserAgent 把浏览器 UA 覆盖成与 Go 请求一致的标识。
+// platform 与 userAgentMetadata 同步推导，否则 navigator.userAgent 被改了、
+// navigator.platform / userAgentData 还是真实浏览器值，反而制造新的矛盾。
+func (r *CDPRenderer) applyUserAgent(ctx context.Context, s *cdpSession) {
+	ua := r.userAgent()
+	platform, _, _ := uaProfile(ua)
+	params := map[string]any{
+		"userAgent":      ua,
+		"acceptLanguage": defaultAcceptLanguage,
+		"platform":       platform,
+	}
+	if metadata := uaMetadata(ua); metadata != nil {
+		params["userAgentMetadata"] = metadata
+	}
+	if _, err := s.call(ctx, "Emulation.setUserAgentOverride", params); err != nil {
+		if !uaOverrideWarned.Swap(true) {
+			log.Printf("CDP 设置 UA 失败（渲染继续，不影响抓取）: %v", err)
+		}
+	}
+}
+
+// uaProfile 从 UA 推导 CDP 需要的 navigator.platform 与 UA-CH platform。
+func uaProfile(ua string) (platform, metadataPlatform, major string) {
+	switch {
+	case strings.Contains(ua, "Windows"):
+		platform, metadataPlatform = "Win32", "Windows"
+	case strings.Contains(ua, "Macintosh"), strings.Contains(ua, "Mac OS X"):
+		platform, metadataPlatform = "MacIntel", "macOS"
+	default:
+		platform, metadataPlatform = "Linux x86_64", "Linux"
+	}
+	if m := uaChromeRE.FindStringSubmatch(ua); len(m) == 2 {
+		major = m[1]
+	}
+	return platform, metadataPlatform, major
+}
+
+// uaMetadata 生成与 UA 主版本一致的 User-Agent Client Hints。
+// 版本号无法从 UA 推出小版本，这里统一补 .0.0.0；GREASE 品牌沿用 Chrome 131 的取值。
+func uaMetadata(ua string) map[string]any {
+	_, metadataPlatform, major := uaProfile(ua)
+	if major == "" {
+		return nil
+	}
+	return map[string]any{
+		"brands": []map[string]string{
+			{"brand": "Not_A Brand", "version": "24"},
+			{"brand": "Chromium", "version": major},
+			{"brand": "Google Chrome", "version": major},
+		},
+		"fullVersion":     major + ".0.0.0",
+		"platform":        metadataPlatform,
+		"platformVersion": "",
+		"architecture":    "x86",
+		"model":           "",
+		"mobile":          false,
+	}
 }
 
 func (r *CDPRenderer) renderWithWebSocket(ctx context.Context, wsURL, pageURL string, cookies map[string]string) (string, error) {
@@ -110,6 +236,7 @@ func (r *CDPRenderer) renderWithWebSocket(ctx context.Context, wsURL, pageURL st
 	if _, err := s.call(ctx, "Network.enable", nil); err != nil {
 		return "", err
 	}
+	r.applyUserAgent(ctx, s)
 	for name, value := range cookies {
 		if _, err := s.call(ctx, "Network.setCookie", map[string]any{
 			"name": name, "value": value, "url": pageURL,
