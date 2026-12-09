@@ -10,7 +10,7 @@ import (
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
-const metadataCols = `id,number,content_type,title,release_date,studio,publisher,series,director,
+const metadataCols = `id,number,title_key,region,content_type,title,release_date,studio,publisher,series,director,
 actors,tags,plot,poster_url,thumb_url,fanart,scores,raw,field_sources,locked_fields,created_at,updated_at`
 
 type scanner interface {
@@ -20,7 +20,7 @@ type scanner interface {
 func scanMetadata(row scanner) (*model.Metadata, error) {
 	var m model.Metadata
 	err := row.Scan(
-		&m.ID, &m.Number, &m.ContentType, &m.Title, &m.ReleaseDate, &m.Studio,
+		&m.ID, &m.Number, &m.TitleKey, &m.Region, &m.ContentType, &m.Title, &m.ReleaseDate, &m.Studio,
 		&m.Publisher, &m.Series, &m.Director, &m.Actors, &m.Tags, &m.Plot,
 		&m.PosterURL, &m.ThumbURL, &m.Fanart, &m.Scores, &m.Raw, &m.FieldSources,
 		&m.LockedFields, &m.CreatedAt, &m.UpdatedAt,
@@ -35,6 +35,7 @@ func scanMetadata(row scanner) (*model.Metadata, error) {
 type MetadataFilter struct {
 	Search      string
 	Number      string
+	Region      string
 	ContentType string
 	Actor       string
 	Tag         string
@@ -66,8 +67,12 @@ func (s *Store) GetMetadata(ctx context.Context, id int64) (*model.Metadata, err
 	return m, err
 }
 
-// GetMetadataByNumber 按番号取条目（大小写不敏感）。
+// GetMetadataByNumber 按番号取条目（大小写不敏感）。空番号没有查询意义，直接返回 nil。
 func (s *Store) GetMetadataByNumber(ctx context.Context, number string) (*model.Metadata, error) {
+	number = strings.TrimSpace(number)
+	if number == "" {
+		return nil, nil
+	}
 	m, err := scanMetadata(s.DB.QueryRowContext(ctx, `SELECT `+metadataCols+` FROM metadata WHERE number=? COLLATE NOCASE`, number))
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -75,21 +80,45 @@ func (s *Store) GetMetadataByNumber(ctx context.Context, number string) (*model.
 	return m, err
 }
 
-// UpsertMetadata 按番号创建或更新条目。仅更新可写字段，raw 始终刷新。
+// GetMetadataByTitleKey 按标题键取条目，用于没有番号的国产/欧美片去重。
+func (s *Store) GetMetadataByTitleKey(ctx context.Context, titleKey string) (*model.Metadata, error) {
+	titleKey = strings.TrimSpace(titleKey)
+	if titleKey == "" {
+		return nil, nil
+	}
+	m, err := scanMetadata(s.DB.QueryRowContext(ctx, `SELECT `+metadataCols+` FROM metadata WHERE title_key=?`, titleKey))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return m, err
+}
+
+// findExisting 按番号优先、标题键兜底查找已有条目。
+func (s *Store) findExisting(ctx context.Context, m *model.Metadata) (*model.Metadata, error) {
+	if m.Number != "" {
+		return s.GetMetadataByNumber(ctx, m.Number)
+	}
+	return s.GetMetadataByTitleKey(ctx, m.TitleKey)
+}
+
+// UpsertMetadata 按番号（或标题键）创建或更新条目。仅更新可写字段，raw 始终刷新。
 func (s *Store) UpsertMetadata(ctx context.Context, m *model.Metadata) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	existing, err := s.GetMetadataByNumber(ctx, m.Number)
+	if strings.TrimSpace(m.Region) == "" {
+		m.Region = model.RegionJP
+	}
+	existing, err := s.findExisting(ctx, m)
 	if err != nil {
 		return 0, err
 	}
 	if existing == nil {
 		ts := now()
 		m.CreatedAt, m.UpdatedAt = ts, ts
-		res, err := s.DB.ExecContext(ctx, `INSERT INTO metadata(number,content_type,title,release_date,studio,publisher,series,
+		res, err := s.DB.ExecContext(ctx, `INSERT INTO metadata(number,title_key,region,content_type,title,release_date,studio,publisher,series,
 			director,actors,tags,plot,poster_url,thumb_url,fanart,scores,raw,field_sources,locked_fields,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			m.Number, m.ContentType, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series,
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			m.Number, m.TitleKey, m.Region, m.ContentType, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series,
 			m.Director, m.Actors, m.Tags, m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores,
 			m.Raw, m.FieldSources, m.LockedFields, m.CreatedAt, m.UpdatedAt)
 		if err != nil {
@@ -107,10 +136,10 @@ func (s *Store) UpsertMetadata(ctx context.Context, m *model.Metadata) (int64, e
 	m.ID = existing.ID
 	m.CreatedAt = existing.CreatedAt
 	m.UpdatedAt = now()
-	_, err = s.DB.ExecContext(ctx, `UPDATE metadata SET content_type=?,title=?,release_date=?,studio=?,publisher=?,series=?,
+	_, err = s.DB.ExecContext(ctx, `UPDATE metadata SET title_key=?,region=?,content_type=?,title=?,release_date=?,studio=?,publisher=?,series=?,
 		director=?,actors=?,tags=?,plot=?,poster_url=?,thumb_url=?,fanart=?,scores=?,raw=?,field_sources=?,
 		locked_fields=?,updated_at=? WHERE id=?`,
-		m.ContentType, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director,
+		m.TitleKey, m.Region, m.ContentType, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director,
 		m.Actors, m.Tags, m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores, m.Raw,
 		m.FieldSources, m.LockedFields, m.UpdatedAt, m.ID)
 	if err != nil {
@@ -125,16 +154,80 @@ func (s *Store) UpsertMetadata(ctx context.Context, m *model.Metadata) (int64, e
 // UpdateMetadata 写回已有条目。
 func (s *Store) UpdateMetadata(ctx context.Context, m *model.Metadata) error {
 	m.UpdatedAt = now()
-	_, err := s.DB.ExecContext(ctx, `UPDATE metadata SET title=?,release_date=?,studio=?,publisher=?,series=?,director=?,
+	_, err := s.DB.ExecContext(ctx, `UPDATE metadata SET title_key=?,region=?,title=?,release_date=?,studio=?,publisher=?,series=?,director=?,
 		actors=?,tags=?,plot=?,poster_url=?,thumb_url=?,fanart=?,scores=?,raw=?,field_sources=?,
 		locked_fields=?,updated_at=? WHERE id=?`,
-		m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director, m.Actors, m.Tags,
+		m.TitleKey, m.Region, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director, m.Actors, m.Tags,
 		m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores, m.Raw, m.FieldSources,
 		m.LockedFields, m.UpdatedAt, m.ID)
 	if err != nil {
 		return err
 	}
 	return s.SyncMetadataActors(ctx, m.ID, m.Actors)
+}
+
+// ApplyMetadataTags 合并关键词归一结果：追加归一后的标签、移除被替换的同义词。
+// 只改 tags 列，不刷新 updated_at：重复扫描不应打乱片库排序。
+func (s *Store) ApplyMetadataTags(ctx context.Context, id int64, add, remove []string) (bool, error) {
+	if len(add) == 0 && len(remove) == 0 {
+		return false, nil
+	}
+	m, err := s.GetMetadata(ctx, id)
+	if err != nil || m == nil {
+		return false, err
+	}
+	drop := make(map[string]bool, len(remove))
+	for _, tag := range remove {
+		if key := strings.ToLower(strings.TrimSpace(tag)); key != "" {
+			drop[key] = true
+		}
+	}
+	seen := make(map[string]bool, len(m.Tags)+len(add))
+	tags := make(model.StringList, 0, len(m.Tags)+len(add))
+	for _, tag := range m.Tags {
+		value := strings.TrimSpace(tag)
+		key := strings.ToLower(value)
+		if value == "" || drop[key] || seen[key] {
+			continue
+		}
+		seen[key] = true
+		tags = append(tags, value)
+	}
+	for _, tag := range add {
+		value := strings.TrimSpace(tag)
+		key := strings.ToLower(value)
+		if value == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		tags = append(tags, value)
+	}
+	if len(tags) == len(m.Tags) {
+		same := true
+		for i := range tags {
+			if tags[i] != m.Tags[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return false, nil
+		}
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE metadata SET tags=? WHERE id=?`, tags, id); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// SetMetadataRegion 把条目对齐到所在媒体库的片区。
+// 只改产地列，不刷新 updated_at：重复扫描不应把整个片库的排序打乱。
+func (s *Store) SetMetadataRegion(ctx context.Context, id int64, region string) error {
+	if region == "" {
+		region = model.RegionJP
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE metadata SET region=? WHERE id=?`, region, id)
+	return err
 }
 
 // ListMetadata 返回分页条目。
@@ -149,6 +242,10 @@ func (s *Store) ListMetadata(ctx context.Context, f MetadataFilter) ([]model.Met
 	if f.Number != "" {
 		where = append(where, `number=? COLLATE NOCASE`)
 		args = append(args, f.Number)
+	}
+	if f.Region != "" {
+		where = append(where, `region=?`)
+		args = append(args, f.Region)
 	}
 	if f.ContentType != "" {
 		where = append(where, `content_type=?`)

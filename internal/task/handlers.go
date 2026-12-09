@@ -21,7 +21,7 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 	if err != nil {
 		return nil, err
 	}
-	result := model.JSONMap{"files": 0, "new": 0, "queued": 0, "skipped": 0, "missing": 0, "errors": []string{}}
+	result := model.JSONMap{"files": 0, "new": 0, "queued": 0, "tagged": 0, "skipped": 0, "missing": 0, "errors": []string{}}
 	failures := []string{}
 	var libs []model.Library
 	if id := intField(t.Payload, "library_id"); id > 0 {
@@ -56,6 +56,16 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 		skips := compilePatterns(lib.SkipPatterns, func(err error) {
 			log(fmt.Sprintf("媒体库 %s：%s（该跳过规则失效）", lib.Name, err))
 		})
+		// 国产库每次扫描都套用关键词库：新增/改名关键词后重扫即可补齐标签。
+		var cnKeywords []model.CNKeyword
+		if parsing.NormalizeRegion(lib.Region) == model.RegionCN {
+			cnKeywords, err = e.store.ListCNKeywords(ctx, true)
+			if err != nil {
+				failures = append(failures, fmt.Sprintf("%s: 读取国产关键词失败 (%v)", lib.Name, err))
+				log(fmt.Sprintf("媒体库 %s：读取国产关键词失败 %v", lib.Name, err))
+				cnKeywords = nil
+			}
+		}
 		var trailer *regexp.Regexp
 		if tr, trErr := compilePattern(lib.TrailerPattern); trErr != nil {
 			log(fmt.Sprintf("媒体库 %s：%s（预告片规则失效）", lib.Name, trErr))
@@ -98,12 +108,22 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 				result["skipped"] = result["skipped"].(int) + 1
 				return nil
 			}
-			info := parsing.ParsePath(path, cfg.SubtitleExts)
-			if info.Number == "" {
+			info := parsing.ParsePath(path, cfg.SubtitleExts, lib.Region)
+			region := info.Region
+			if region == "" {
+				region = model.RegionJP
+			}
+			// 日本片必须有番号；国产与欧美片没有番号，靠标题键识别。
+			if info.Number == "" && info.TitleKey == "" {
 				result["skipped"] = result["skipped"].(int) + 1
 				return nil
 			}
-			m, err := e.store.GetMetadataByNumber(ctx, info.Number)
+			var m *model.Metadata
+			if info.Number != "" {
+				m, err = e.store.GetMetadataByNumber(ctx, info.Number)
+			} else {
+				m, err = e.store.GetMetadataByTitleKey(ctx, info.TitleKey)
+			}
 			if err != nil {
 				return err
 			}
@@ -113,31 +133,71 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 				if contentType == "unknown" {
 					contentType = parsing.DetectContentType(info.Number, path)
 				}
-				m = &model.Metadata{Number: info.Number, ContentType: contentType}
+				m = &model.Metadata{
+					Number: info.Number, TitleKey: info.TitleKey, Region: region,
+					ContentType: contentType, Title: info.Title,
+					Actors: info.Actors, Tags: info.Tags,
+				}
+				// 欧美命名里的站点与日期是刮削锚点，先落到条目上，重新刮削时不必再解析文件名。
+				if region == model.RegionWestern {
+					m.Studio, m.ReleaseDate = info.Site, info.ReleaseDate
+				}
 				if _, err := e.store.UpsertMetadata(ctx, m); err != nil {
 					return err
 				}
+			} else if m.Region != region {
+				// 片区是媒体库属性：库改了片区后重新扫描，条目跟随对齐。
+				if err := e.store.SetMetadataRegion(ctx, m.ID, region); err != nil {
+					return err
+				}
+				m.Region = region
 			}
 			f := &model.MediaFile{
 				Path: path, LibraryID: lib.ID, MetadataID: model.SomeID(m.ID), Size: stat.Size(),
 				Definition: info.Definition, Mosaic: info.Mosaic,
 				HasSubtitle: info.HasSubtitle, HasSubtitleInName: info.HasSubtitleInName,
 			}
-			if _, err := e.store.UpsertMediaFile(ctx, f); err != nil {
+			if id, err := e.store.UpsertMediaFile(ctx, f); err != nil {
 				return err
+			} else {
+				f.ID = id
 			}
 			result["files"] = result["files"].(int) + 1
 			if isNew {
 				result["new"] = result["new"].(int) + 1
 			}
-			if lib.Automation == "scrape" && len(m.Raw) == 0 {
-				if _, err := e.Enqueue(ctx, "scrape", map[string]any{
-					"number": info.Number, "media_file_id": f.ID, "content_type": m.ContentType,
-				}, 1, model.NoID()); err != nil {
-					log(fmt.Sprintf("刮削入队失败 %s: %v", info.Number, err))
-				} else {
-					result["queued"] = result["queued"].(int) + 1
+			if len(cnKeywords) > 0 {
+				add, remove := parsing.MatchKeywords(entry.Name(), cnKeywords)
+				if len(add) > 0 || len(remove) > 0 {
+					changed, err := e.store.ApplyMetadataTags(ctx, m.ID, add, remove)
+					if err != nil {
+						failures = append(failures, fmt.Sprintf("%s: 关键词归一失败 (%v)", path, err))
+						log(fmt.Sprintf("关键词归一失败 %s: %v", path, err))
+					} else if changed {
+						result["tagged"] = result["tagged"].(int) + 1
+					}
 				}
+			}
+			if lib.Automation != "scrape" || len(m.Raw) > 0 {
+				return nil
+			}
+			// 国产片没有外部元数据源，扫描即完成建档。
+			if region == model.RegionCN {
+				return nil
+			}
+			// 欧美片必须能从文件名解析出站点与日期，否则刮削无从下手。
+			if region == model.RegionWestern && (info.Site == "" || info.ReleaseDate == "") {
+				log(fmt.Sprintf("跳过刮削 %s: 欧美文件名缺少站点或日期", path))
+				return nil
+			}
+			if _, err := e.Enqueue(ctx, "scrape", map[string]any{
+				"number": info.Number, "title_key": m.TitleKey, "region": region,
+				"content_type": m.ContentType, "site": info.Site,
+				"release_date": info.ReleaseDate, "name": info.Name, "media_file_id": f.ID,
+			}, 1, model.NoID()); err != nil {
+				log(fmt.Sprintf("刮削入队失败 %s: %v", path, err))
+			} else {
+				result["queued"] = result["queued"].(int) + 1
 			}
 			return nil
 		})
@@ -200,41 +260,106 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 	if err != nil {
 		return nil, err
 	}
-	number := stringField(t.Payload, "number")
+	req := scrape.Request{
+		Number:      stringField(t.Payload, "number"),
+		Region:      stringField(t.Payload, "region"),
+		ContentType: stringField(t.Payload, "content_type"),
+		TitleKey:    stringField(t.Payload, "title_key"),
+		Site:        stringField(t.Payload, "site"),
+		ReleaseDate: stringField(t.Payload, "release_date"),
+		Name:        stringField(t.Payload, "name"),
+	}
 	mediaFileID := intField(t.Payload, "media_file_id")
-	if number == "" && mediaFileID > 0 {
+	if (req.Number == "" && req.TitleKey == "") && mediaFileID > 0 {
 		f, err := e.store.GetMediaFile(ctx, mediaFileID)
 		if err != nil || f == nil {
 			return nil, fmt.Errorf("媒体文件不存在: %d", mediaFileID)
 		}
 		m, err := e.store.GetMetadata(ctx, f.MetadataID.ID)
 		if err == nil && m != nil {
-			number = m.Number
+			req.Number, req.TitleKey = m.Number, m.TitleKey
+			if req.Region == "" {
+				req.Region = m.Region
+			}
+			if req.Name == "" {
+				req.Name = m.Title
+			}
 		}
 	}
-	if number == "" {
-		return nil, fmt.Errorf("刮削任务缺少番号")
+	if req.Number == "" && req.TitleKey == "" {
+		return nil, fmt.Errorf("刮削任务缺少番号或标题键")
 	}
-	m, err := e.store.GetMetadataByNumber(ctx, number)
+	var m *model.Metadata
+	if req.Number != "" {
+		m, err = e.store.GetMetadataByNumber(ctx, req.Number)
+	} else {
+		m, err = e.store.GetMetadataByTitleKey(ctx, req.TitleKey)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if m == nil {
-		contentType := stringField(t.Payload, "content_type")
-		if contentType == "" {
-			contentType = parsing.DetectContentType(number, "")
+	if m != nil {
+		if req.Region == "" {
+			req.Region = m.Region
 		}
-		m = &model.Metadata{Number: number, ContentType: contentType}
+		if req.Number == "" {
+			req.Number = m.Number
+		}
+	} else {
+		// 产地由媒体库给出；老任务没有携带时按日本处理，不再从文件名猜。
+		if req.Region == "" {
+			req.Region = model.RegionJP
+		}
+		if req.ContentType == "" {
+			req.ContentType = parsing.DetectContentType(req.Number, "")
+		}
+	}
+	if req.Region == "" {
+		req.Region = model.RegionJP
+	}
+	// 国产片没有外部元数据来源：文件名已经给出演员与关键词，这里视为无需刮削。
+	if req.Region == model.RegionCN {
+		log("国产条目无需外部刮削")
+		return model.JSONMap{
+			"number": req.Number, "title_key": req.TitleKey, "region": model.RegionCN,
+			"sites": 0, "fields": 0, "sources_ok": 0, "sources_missed": 0, "sources_failed": 0,
+			"complete": true, "missing": []string{},
+		}, nil
+	}
+	if m == nil {
+		m = &model.Metadata{
+			Number: req.Number, TitleKey: req.TitleKey, Region: req.Region,
+			ContentType: req.ContentType, Title: req.Name,
+		}
+	}
+	if req.Name == "" {
+		req.Name = m.Title
+	}
+	// 欧美刮削依赖站点与日期；重刮时优先用条目上已有的值补齐。
+	if req.Region == model.RegionWestern {
+		if req.Site == "" {
+			req.Site = m.Studio
+		}
+		if req.ReleaseDate == "" {
+			req.ReleaseDate = m.ReleaseDate
+		}
 	}
 	useCache := cfg.Scraping.UseCache
 	if _, exists := t.Payload["use_cache"]; exists {
 		useCache = boolField(t.Payload, "use_cache")
 	}
-	log(fmt.Sprintf("刮削 %s（缓存=%t）", number, useCache))
+	label := req.Number
+	if label == "" {
+		label = m.Title
+	}
+	if label == "" {
+		label = req.TitleKey
+	}
+	log(fmt.Sprintf("刮削 %s（产地=%s 缓存=%t）", label, req.Region, useCache))
 	// 缓存判定必须在合并本轮 raw 之前完成，否则「本轮有产出」会掩盖「本轮其实没抓到字段」。
 	hadCache := useCache && len(m.Raw) > 0
-	results := e.scraper.FetchAll(ctx, number, m.ContentType, useCache, m.Raw)
-	fields, sources, raw, scores := scrape.Aggregate(results, cfg, m.ContentType)
+	results := e.scraper.FetchAll(ctx, req, useCache, m.Raw)
+	fields, sources, raw, scores := scrape.Aggregate(results, cfg, req.Region, m.ContentType)
 	for site, data := range raw {
 		if m.Raw == nil {
 			m.Raw = model.RawMap{}
@@ -301,7 +426,8 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 	}
 	quality := scrape.AssessCompleteness(m)
 	summary := model.JSONMap{
-		"number": number, "sites": len(results), "fields": len(fields),
+		"number": req.Number, "title_key": m.TitleKey, "region": req.Region,
+		"sites": len(results), "fields": len(fields),
 		"metadata_id": m.ID, "errors": errs,
 		// 把来源成败与字段完整度都写进结果：仅凭 errors 为空无法判断这轮到底抓到了什么。
 		"sources_ok": sourcesOK, "sources_missed": sourcesMissed, "sources_failed": len(errs),
@@ -316,7 +442,7 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 		if len(results) == 0 {
 			return summary, fmt.Errorf("没有可用的启用来源")
 		}
-		return summary, fmt.Errorf("全部 %d 个来源均未取得 %s 的元数据", len(results), number)
+		return summary, fmt.Errorf("全部 %d 个来源均未取得 %s 的元数据", len(results), label)
 	}
 	// 拿到数据但关键字段（标题/封面等）不全时，落为「不完整」而不是成功。
 	if !quality.Complete {

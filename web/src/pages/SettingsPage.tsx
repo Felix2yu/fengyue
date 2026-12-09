@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, type Settings, type Source } from '../api';
+import { CNKeywords } from '../components/CNKeywords';
 import { PathTemplates } from '../components/PathTemplates';
 import { ThemePicker } from '../components/ThemePicker';
 import {
@@ -309,6 +310,8 @@ export default function SettingsPage({
           </section>
         </div>
 
+        <CNKeywords notify={notify} />
+
         <section className="panel p-5">
           <SectionTitle>刮削与队列</SectionTitle>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -588,12 +591,15 @@ function SourceEditor({
             className="w-full"
           />
         </Field>
-        <Field label="内容类型" hint="留空表示全部；逗号分隔">
+        <Field
+          label="内容类型"
+          hint="留空按站点默认；可写 censored/uncensored 或产地 jp/cn/western，逗号分隔"
+        >
           <input
             value={contentTypes}
             onChange={(event) => setContentTypes(event.target.value)}
             className="w-full font-mono text-[11.5px]"
-            placeholder="censored, uncensored"
+            placeholder="censored, uncensored / western"
           />
         </Field>
         <div className="sm:col-span-2">

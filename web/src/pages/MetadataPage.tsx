@@ -106,15 +106,25 @@ function fieldValue(item: Metadata, field: EditableField): string {
 function contentTypeTone(type: string): Tone {
   if (type === 'uncensored') return 'rose';
   if (type === 'censored') return 'blue';
-  if (type === 'chinese') return 'green';
   return 'slate';
 }
 
 const contentTypeLabel: Record<string, string> = {
   censored: '有码',
   uncensored: '无码',
-  chinese: '国产',
   unknown: '未知',
+};
+
+function regionTone(region: string): Tone {
+  if (region === 'cn') return 'green';
+  if (region === 'western') return 'amber';
+  return 'slate';
+}
+
+const regionLabel: Record<string, string> = {
+  jp: '日本',
+  cn: '国产',
+  western: '欧美',
 };
 
 export default function MetadataPage({ notify }: { notify: (text: string) => void }) {
@@ -122,6 +132,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const search = params.get('q') ?? '';
   const number = params.get('number') ?? '';
   const contentType = params.get('type') ?? '';
+  const region = params.get('region') ?? '';
   const actor = params.get('actor') ?? '';
   const tag = params.get('tag') ?? '';
   const studio = params.get('studio') ?? '';
@@ -138,6 +149,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const setSearch = (value: string) => setParams({ q: value, offset: undefined });
   const setNumber = (value: string) => setParams({ number: value, offset: undefined });
   const setContentType = (value: string) => setParams({ type: value, offset: undefined });
+  const setRegion = (value: string) => setParams({ region: value, offset: undefined });
   const setActor = (value: string) => setParams({ actor: value, offset: undefined });
   const setTag = (value: string) => setParams({ tag: value, offset: undefined });
   const setFavorite = (value: string) => setParams({ favorite: value, offset: undefined });
@@ -179,6 +191,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
         `/api/metadata${query({
           search,
           number,
+          region,
           content_type: contentType,
           actor,
           tag,
@@ -215,6 +228,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   }, [
     search,
     number,
+    region,
     contentType,
     actor,
     tag,
@@ -487,6 +501,20 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
           className="w-full sm:w-24"
         />
         <select
+          value={region}
+          aria-label="产地"
+          onChange={(e) => {
+            setRegion(e.target.value);
+            setOffset(0);
+          }}
+          className="w-full sm:w-24"
+        >
+          <option value="">全部产地</option>
+          <option value="jp">日本</option>
+          <option value="cn">国产</option>
+          <option value="western">欧美</option>
+        </select>
+        <select
           value={contentType}
           aria-label="内容类型"
           onChange={(e) => {
@@ -498,7 +526,6 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
           <option value="">全部类型</option>
           <option value="censored">有码</option>
           <option value="uncensored">无码</option>
-          <option value="chinese">国产</option>
           <option value="unknown">未知</option>
         </select>
         <select
@@ -606,6 +633,11 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                     )}
                     <div className="absolute inset-x-0 bottom-0 h-20 poster-shade" />
                     <div className="absolute top-2 left-2 flex flex-wrap gap-1">
+                      {item.region !== 'jp' && (
+                        <Badge tone={regionTone(item.region)}>
+                          {regionLabel[item.region] ?? item.region}
+                        </Badge>
+                      )}
                       <Badge tone={contentTypeTone(item.content_type)}>
                         {contentTypeLabel[item.content_type] ?? item.content_type}
                       </Badge>
@@ -630,7 +662,9 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                       </span>
                     )}
                     <div className="absolute bottom-2 left-2.5 flex items-center gap-2">
-                      <span className="poster-number text-[12px] font-medium">{item.number}</span>
+                      <span className="poster-number text-[12px] font-medium">
+                        {item.number || item.title}
+                      </span>
                       {item.release_date && (
                         <span className="text-[10px] text-white/75">{item.release_date}</span>
                       )}
@@ -670,7 +704,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                   <tr
                     key={item.id}
                     tabIndex={0}
-                    aria-label={`查看 ${item.number} 详情`}
+                    aria-label={`查看 ${item.number || item.title} 详情`}
                     onClick={() => (selectMode ? togglePick(item.id) : setSelected(item.id))}
                     onKeyDown={(e) => {
                       if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -691,12 +725,19 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                         />
                       </td>
                     )}
-                    <td className="font-mono text-[12px] text-accent-ink">{item.number}</td>
+                    <td className="font-mono text-[12px] text-accent-ink">{item.number || '—'}</td>
                     <td className="max-w-md truncate text-ink-soft">{item.title || '—'}</td>
                     <td>
-                      <Badge tone={contentTypeTone(item.content_type)}>
-                        {contentTypeLabel[item.content_type] ?? item.content_type}
-                      </Badge>
+                      <div className="flex items-center gap-1">
+                        {item.region !== 'jp' && (
+                          <Badge tone={regionTone(item.region)}>
+                            {regionLabel[item.region] ?? item.region}
+                          </Badge>
+                        )}
+                        <Badge tone={contentTypeTone(item.content_type)}>
+                          {contentTypeLabel[item.content_type] ?? item.content_type}
+                        </Badge>
+                      </div>
                     </td>
                     <td className="text-ink-mute">{item.release_date || '—'}</td>
                     <td className="text-ink-mute">{item.studio || '—'}</td>
@@ -854,6 +895,9 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                 >
                   刷新封面缓存
                 </button>
+                <Badge tone={regionTone(detail.item.region)}>
+                  {regionLabel[detail.item.region] ?? detail.item.region}
+                </Badge>
                 <Badge tone={contentTypeTone(detail.item.content_type)}>
                   {contentTypeLabel[detail.item.content_type] ?? detail.item.content_type}
                 </Badge>
@@ -871,7 +915,9 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
               <h3 className="mt-3 text-[17px] leading-6 font-semibold text-ink">
                 {detail.item.title || '未刮削'}
               </h3>
-              <div className="mt-1 font-mono text-[12px] text-accent-ink">{detail.item.number}</div>
+              <div className="mt-1 font-mono text-[12px] text-accent-ink">
+                {detail.item.number || '无番号'}
+              </div>
               <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-mute">
                 <span>发行 {detail.item.release_date || '—'}</span>
                 <span>制作 {detail.item.studio || '—'}</span>

@@ -83,6 +83,11 @@ func (s *Service) ConfigureCDP(raw string) error {
 
 type templateData struct {
 	Number      string
+	Region      string
+	TitleKey    string
+	Site        string
+	ReleaseDate string
+	Name        string
 	Actor       string
 	ContentType string
 	TimeoutSec  int
@@ -146,8 +151,20 @@ func (s *Service) resolveUserAgent(ctx context.Context, configured string) strin
 	return ua
 }
 
+// Request 是一条条目的刮削输入。日本片靠番号，国产靠标题键，欧美靠站点+日期+片名。
+type Request struct {
+	Number      string
+	Region      string
+	ContentType string
+	TitleKey    string
+	Site        string
+	ReleaseDate string
+	Name        string
+	Title       string
+}
+
 // FetchAll 并发请求所有命中来源，按配置顺序返回结果。
-func (s *Service) FetchAll(ctx context.Context, number, contentType string, useCache bool, cached model.RawMap) []Result {
+func (s *Service) FetchAll(ctx context.Context, req Request, useCache bool, cached model.RawMap) []Result {
 	cfg, err := s.store.GetSettings(ctx)
 	if err != nil {
 		return []Result{{Err: err}}
@@ -155,7 +172,11 @@ func (s *Service) FetchAll(ctx context.Context, number, contentType string, useC
 	ua := s.resolveUserAgent(ctx, cfg.Scraping.UserAgent)
 	// 写回进程级运行时值，让图片下载与订阅拉取复用同一个 UA。
 	config.SetRuntimeUserAgent(ua)
-	data := templateData{Number: number, ContentType: contentType, TimeoutSec: cfg.Scraping.TimeoutSec, UserAgent: ua}
+	data := templateData{
+		Number: req.Number, Region: req.Region, TitleKey: req.TitleKey, Site: req.Site,
+		ReleaseDate: req.ReleaseDate, Name: req.Name, ContentType: req.ContentType,
+		TimeoutSec: cfg.Scraping.TimeoutSec, UserAgent: ua,
+	}
 	// 内置来源共用同一个客户端，UA 从这里统一下发，避免每个适配器各写一套。
 	s.builtin.SetUserAgent(ua)
 	// CDP 渲染与直连请求用同一个 UA，否则同一 IP 会同时出现两种浏览器标识。
@@ -169,7 +190,7 @@ func (s *Service) FetchAll(ctx context.Context, number, contentType string, useC
 	results := make([]Result, 0, len(cfg.Sources))
 	jobs := make([]job, 0, len(cfg.Sources))
 	for _, src := range cfg.Sources {
-		if !src.Enabled || !matchesType(src, contentType) || (useCache && hasCached(cached, src.ID)) {
+		if !src.Enabled || !matchesType(src, req.Region, req.ContentType) || (useCache && hasCached(cached, src.ID)) {
 			continue
 		}
 		results = append(results, Result{SiteID: src.ID, Used: true})
@@ -315,16 +336,26 @@ func hasCached(raw model.RawMap, site string) bool {
 	return ok
 }
 
-func matchesType(src config.Source, contentType string) bool {
-	if len(src.ContentTypes) == 0 {
-		return true
-	}
-	for _, t := range src.ContentTypes {
-		if t == contentType || t == "*" {
-			return true
+// matchesType 判定来源是否服务该条目。
+// 显式配置了 content_types 时按配置匹配（支持写产地或内容类型）；
+// 未配置时按站点属性收敛：内置站点只吃自己覆盖的产地，file/http 来源保持全放行。
+func matchesType(src config.Source, region, contentType string) bool {
+	if len(src.ContentTypes) > 0 {
+		for _, t := range src.ContentTypes {
+			if t == "*" || t == contentType || t == region {
+				return true
+			}
 		}
+		return false
 	}
-	return false
+	if src.Type == "builtin" {
+		profile, ok := builtin.ProfileFor(src.ID)
+		if !ok {
+			return region == model.RegionJP
+		}
+		return profile.SupportsRegion(region)
+	}
+	return true
 }
 
 // joinSourceFile 把来源文件名限定在来源目录内：名字不允许带路径分隔符，
@@ -352,8 +383,13 @@ func (s *Service) fetchOne(ctx context.Context, src config.Source, data template
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(s.dataDir, dir)
 		}
+		// 无番号条目用标题键当文件名，去掉路径里不允许的字符。
+		key := data.Number
+		if key == "" {
+			key = strings.NewReplacer(":", "-", "|", "-", "/", "-", "\\", "-").Replace(data.TitleKey)
+		}
 		candidates := make([]string, 0, 2)
-		for _, name := range []string{data.Number + ".json", strings.ToLower(data.Number) + ".json"} {
+		for _, name := range []string{key + ".json", strings.ToLower(key) + ".json"} {
 			p, err := joinSourceFile(dir, name)
 			if err != nil {
 				return nil, fmt.Errorf("来源 %s: %w", src.ID, err)
@@ -368,13 +404,18 @@ func (s *Service) fetchOne(ctx context.Context, src config.Source, data template
 			}
 		}
 		if body == nil {
-			return nil, fmt.Errorf("来源 %s 未找到 %s.json", src.ID, data.Number)
+			return nil, fmt.Errorf("来源 %s 未找到 %s.json", src.ID, key)
 		}
 	case "builtin":
 		requestCtx, cancel := context.WithTimeout(ctx, timeDuration(data.TimeoutSec))
 		defer cancel()
 		fields, err := s.builtin.Fetch(requestCtx, src.ID, builtin.Query{
 			Number:      data.Number,
+			Region:      data.Region,
+			Site:        data.Site,
+			ReleaseDate: data.ReleaseDate,
+			Name:        data.Name,
+			Title:       data.Name,
 			ContentType: data.ContentType,
 			Cookies:     src.Cookies,
 			Headers:     src.Headers,
@@ -465,8 +506,9 @@ func lookup(doc any, path string) any {
 	return cur
 }
 
-// Aggregate 按内容类型路由与字段优先级择优，返回字段、来源映射与原始快照。
-func Aggregate(results []Result, cfg config.Settings, contentType string) (map[string]any, model.StringMap, model.RawMap, model.JSONMap) {
+// Aggregate 按路由键与字段优先级择优，返回字段、来源映射与原始快照。
+// 路由键按顺序尝试（通常是 region 再 content_type），先命中配置的来源顺序优先。
+func Aggregate(results []Result, cfg config.Settings, routeKeys ...string) (map[string]any, model.StringMap, model.RawMap, model.JSONMap) {
 	fields := map[string]any{}
 	sources := model.StringMap{}
 	raw := model.RawMap{}
@@ -478,7 +520,16 @@ func Aggregate(results []Result, cfg config.Settings, contentType string) (map[s
 			raw[r.SiteID] = r.Fields
 		}
 	}
-	base := cfg.ContentRoutes[contentType]
+	base := []string{}
+	for _, key := range routeKeys {
+		if key == "" {
+			continue
+		}
+		if route := cfg.ContentRoutes[key]; len(route) > 0 {
+			base = route
+			break
+		}
+	}
 	if len(base) == 0 {
 		base = ordered
 	}

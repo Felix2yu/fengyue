@@ -187,10 +187,20 @@ func jsonBytes(src any) ([]byte, error) {
 	}
 }
 
+// 影片产地分区。日本按番号刮削，国产按文件名提取，欧美按站点+日期+片名的命名约定刮削。
+const (
+	RegionJP      = "jp"
+	RegionCN      = "cn"
+	RegionWestern = "western"
+)
+
 // Metadata 是番号级一等条目。内容类型在首次发现时落定，不随文件增删漂移。
+// 国产与部分欧美片没有番号，改用 TitleKey 作为稳定去重键。
 type Metadata struct {
 	ID           int64      `json:"id"`
 	Number       string     `json:"number"`
+	TitleKey     string     `json:"title_key"`
+	Region       string     `json:"region"`
 	ContentType  string     `json:"content_type"`
 	Title        string     `json:"title"`
 	ReleaseDate  string     `json:"release_date"`
@@ -210,6 +220,17 @@ type Metadata struct {
 	LockedFields StringList `json:"locked_fields"`
 	CreatedAt    string     `json:"created_at"`
 	UpdatedAt    string     `json:"updated_at"`
+}
+
+// CNKeyword 是国产文件名关键词归一表。
+// 文件名命中 Keyword 或任一 Synonyms 时，统一打上 Keyword 这个标签，实现同义词归一。
+type CNKeyword struct {
+	ID        int64      `json:"id"`
+	Keyword   string     `json:"keyword"`
+	Synonyms  StringList `json:"synonyms"`
+	Enabled   bool       `json:"enabled"`
+	CreatedAt string     `json:"created_at"`
+	UpdatedAt string     `json:"updated_at"`
 }
 
 // Actor 是从影片演员名单沉淀出的独立实体；作品通过 metadata_actors 关联。
@@ -232,11 +253,13 @@ type Actor struct {
 }
 
 // Library 是一个根目录 + 一组整理模板 + 自动化级别。
+// Region 在建库时指定，扫描与刮削都按它走，不再根据文件名猜产地。
 type Library struct {
 	ID             int64      `json:"id"`
 	Name           string     `json:"name"`
 	RootPath       string     `json:"root_path"`
 	TargetRoot     string     `json:"target_root"`
+	Region         string     `json:"region"`
 	Templates      StringMap  `json:"templates"`
 	MoveMode       string     `json:"move_mode"`
 	Automation     string     `json:"automation"`
@@ -261,6 +284,8 @@ type MediaFile struct {
 	LibraryID         int64  `json:"library_id"`
 	MetadataID        OptID  `json:"metadata_id"`
 	Number            string `json:"number"`
+	TitleKey          string `json:"title_key"`
+	Region            string `json:"region"`
 	Title             string `json:"title"`
 	Size              int64  `json:"size"`
 	Definition        string `json:"definition"`

@@ -29,6 +29,7 @@ export function BatchImportModal({
   const [text, setText] = useState('');
   const [scrape, setScrape] = useState(true);
   const [contentType, setContentType] = useState('');
+  const [region, setRegion] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
 
@@ -50,6 +51,7 @@ export function BatchImportModal({
           text,
           scrape,
           content_type: contentType || undefined,
+          region: region || undefined,
         }),
       });
       setResult(res);
@@ -173,7 +175,7 @@ export function BatchImportModal({
               autoFocus
             />
           </Field>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-line px-3 py-2">
               <input
                 type="checkbox"
@@ -189,16 +191,28 @@ export function BatchImportModal({
               </span>
             </label>
             <label className="flex flex-col gap-1 rounded-xl border border-line px-3 py-2">
+              <span className="text-[12px] font-medium text-ink">产地</span>
+              <select
+                value={region}
+                onChange={(event) => setRegion(event.target.value)}
+                className="w-full"
+              >
+                <option value="">默认（日本）</option>
+                <option value="jp">日本</option>
+                <option value="cn">国产</option>
+                <option value="western">欧美</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 rounded-xl border border-line px-3 py-2">
               <span className="text-[12px] font-medium text-ink">内容类型</span>
               <select
                 value={contentType}
                 onChange={(event) => setContentType(event.target.value)}
                 className="w-full"
               >
-                <option value="">按番号自动识别</option>
+                <option value="">自动识别</option>
                 <option value="censored">有码</option>
                 <option value="uncensored">无码</option>
-                <option value="chinese">国产</option>
               </select>
             </label>
           </div>

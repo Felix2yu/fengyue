@@ -92,8 +92,15 @@ func (s *Service) Organize(ctx context.Context, mediaFileID int64, log func(stri
 			templates[k] = v
 		}
 	}
+	// 无番号条目（国产/欧美）用标题兜底，否则默认模板会落到 Unknown 目录。
+	number := m.Number
+	if number == "" {
+		number = sanitize(m.Title)
+	}
 	fields := map[string]string{
-		"number":       m.Number,
+		"number":       number,
+		"region":       m.Region,
+		"title_key":    m.TitleKey,
 		"ext":          filepath.Ext(f.Path),
 		"title":        m.Title,
 		"actor":        first(m.Actors),
@@ -372,8 +379,8 @@ func buildNFO(m *model.Metadata) string {
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<movie>\n")
 	writeTag(&b, "title", m.Title)
-	writeTag(&b, "originaltitle", m.Number)
-	writeTag(&b, "id", m.Number)
+	writeTag(&b, "originaltitle", firstNonEmpty(m.Number, m.Title))
+	writeTag(&b, "id", firstNonEmpty(m.Number, m.TitleKey))
 	writeTag(&b, "releasedate", m.ReleaseDate)
 	writeTag(&b, "studio", m.Studio)
 	writeTag(&b, "plot", m.Plot)

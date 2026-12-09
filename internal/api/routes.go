@@ -50,6 +50,11 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/tags", s.handleListTags)
 	m.HandleFunc("GET /api/categories", s.handleListCategories)
 
+	m.HandleFunc("GET /api/cn-keywords", s.handleListCNKeywords)
+	m.HandleFunc("POST /api/cn-keywords", s.handleCreateCNKeyword)
+	m.HandleFunc("PATCH /api/cn-keywords/{id}", s.handleUpdateCNKeyword)
+	m.HandleFunc("DELETE /api/cn-keywords/{id}", s.handleDeleteCNKeyword)
+
 	m.HandleFunc("GET /api/actors", s.handleListActors)
 	m.HandleFunc("GET /api/actors/names", s.handleListActorNames)
 	m.HandleFunc("POST /api/actors", s.handleCreateActor)

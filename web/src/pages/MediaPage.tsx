@@ -18,7 +18,13 @@ const contentTypeOptions = [
   { value: '', label: '全部类型' },
   { value: 'censored', label: '有码' },
   { value: 'uncensored', label: '无码' },
-  { value: 'chinese', label: '国产' },
+];
+
+const regionOptions = [
+  { value: '', label: '全部产地' },
+  { value: 'jp', label: '日本' },
+  { value: 'cn', label: '国产' },
+  { value: 'western', label: '欧美' },
 ];
 
 export default function MediaPage({ notify }: { notify: (text: string) => void }) {
@@ -27,6 +33,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
   const definition = params.get('definition') ?? '';
   const libraryId = params.get('library_id') ?? '';
   const contentType = params.get('type') ?? '';
+  const region = params.get('region') ?? '';
   const uncensored = params.get('uncensored') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
   const setParam = (patch: Record<string, string | number | undefined>) =>
@@ -56,6 +63,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
           search,
           definition,
           library_id: libraryId,
+          region,
           content_type: contentType,
           uncensored: uncensored === '' ? undefined : uncensored === 'true',
           offset,
@@ -80,7 +88,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [search, definition, libraryId, contentType, uncensored, offset, refresh, notify]);
+  }, [search, definition, libraryId, region, contentType, uncensored, offset, refresh, notify]);
 
   const act = async (path: string, body: unknown, message: string) => {
     try {
@@ -143,6 +151,18 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
           {libraries.map((library) => (
             <option key={library.id} value={library.id}>
               {library.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={region}
+          aria-label="产地"
+          onChange={(e) => setParam({ region: e.target.value })}
+          className="w-full sm:w-28"
+        >
+          {regionOptions.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
             </option>
           ))}
         </select>
@@ -247,16 +267,19 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
                     />
                   </td>
                   <td>
-                    {file.number ? (
+                    {file.number || file.title ? (
                       <button
-                        className="font-mono text-[12px] text-accent-ink transition-colors hover:underline"
+                        className="block max-w-[8rem] truncate text-left text-[12px] text-accent-ink transition-colors hover:underline"
                         title={file.title || '查看条目'}
                         onClick={() => file.metadata_id && openMetadata(file.metadata_id)}
                       >
-                        {file.number}
+                        {file.number || file.title}
                       </button>
                     ) : (
-                      <span className="text-[11px] text-amber-ink" title="文件名里没有识别出番号">
+                      <span
+                        className="text-[11px] text-amber-ink"
+                        title="文件名里没有识别出番号或标题"
+                      >
                         未识别
                       </span>
                     )}
@@ -274,13 +297,20 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
                   </td>
                   <td>
                     <div className="flex flex-wrap gap-1">
+                      {file.region === 'cn' && <Badge tone="green">国产</Badge>}
+                      {file.region === 'western' && <Badge tone="amber">欧美</Badge>}
                       {file.uncensored && <Badge tone="rose">无码</Badge>}
                       {file.censored && <Badge tone="blue">有码</Badge>}
                       {file.has_subtitle && <Badge tone="green">中字</Badge>}
                       {file.mosaic && <Badge tone="amber">{file.mosaic}</Badge>}
-                      {!file.uncensored && !file.censored && !file.has_subtitle && !file.mosaic && (
-                        <span className="text-[11px] text-ink-mute">—</span>
-                      )}
+                      {!file.uncensored &&
+                        !file.censored &&
+                        !file.has_subtitle &&
+                        !file.mosaic &&
+                        file.region !== 'cn' &&
+                        file.region !== 'western' && (
+                          <span className="text-[11px] text-ink-mute">—</span>
+                        )}
                     </div>
                   </td>
                   <td className="text-[12px] text-ink-mute tabular-nums">{sizeText(file.size)}</td>
@@ -296,8 +326,12 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
                         </IconButton>
                       ) : null}
                       <IconButton
-                        title={file.number ? '重新刮削此文件' : '缺少番号，无法刮削'}
-                        disabled={!file.number}
+                        title={
+                          file.number || file.title_key
+                            ? '重新刮削此文件'
+                            : '缺少番号与标题，无法刮削'
+                        }
+                        disabled={!file.number && !file.title_key}
                         onClick={() =>
                           void act(
                             '/api/scrape',

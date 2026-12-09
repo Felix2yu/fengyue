@@ -19,8 +19,9 @@ func (s *Server) handleListMetadata(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	favorite := boolQuery(r, "favorite")
 	items, total, err := s.store.ListMetadata(r.Context(), store.MetadataFilter{
-		Search: q.Get("search"), Number: q.Get("number"), ContentType: q.Get("content_type"),
-		Actor: q.Get("actor"), Tag: q.Get("tag"), LibraryID: int64(intQuery(r, "library_id")),
+		Search: q.Get("search"), Number: q.Get("number"), Region: q.Get("region"),
+		ContentType: q.Get("content_type"),
+		Actor:       q.Get("actor"), Tag: q.Get("tag"), LibraryID: int64(intQuery(r, "library_id")),
 		Studio: q.Get("studio"), Publisher: q.Get("publisher"),
 		Series: q.Get("series"), Director: q.Get("director"),
 		Favorite: favorite, FavoriteTag: cfg.FeatureTags.Favorite,
@@ -49,6 +50,8 @@ func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Number      string `json:"number"`
+		Title       string `json:"title"`
+		Region      string `json:"region"`
 		ContentType string `json:"content_type"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
@@ -56,26 +59,61 @@ func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	number := parsing.NormalizeNumber(req.Number)
+	region := strings.TrimSpace(req.Region)
+	title := strings.TrimSpace(req.Title)
+	var titleKey string
 	if number == "" {
-		writeError(w, http.StatusBadRequest, "番号无法识别，请检查格式（例如 ABC-123）")
-		return
+		// 国产条目没有番号：标题即身份，用标题键去重。
+		if region == "" {
+			region = model.RegionCN
+		}
+		if region != model.RegionCN {
+			writeError(w, http.StatusBadRequest, "番号无法识别，请检查格式（例如 ABC-123）")
+			return
+		}
+		if title == "" {
+			writeError(w, http.StatusBadRequest, "国产条目需要填写标题")
+			return
+		}
+		titleKey = "cn:" + parsing.NormalizeKey(title)
+	} else if region == "" {
+		// 产地由媒体库决定；手动建档没有库上下文时按日本处理。
+		region = model.RegionJP
 	}
-	existing, err := s.store.GetMetadataByNumber(r.Context(), number)
+	var (
+		existing *model.Metadata
+		err      error
+	)
+	if number != "" {
+		existing, err = s.store.GetMetadataByNumber(r.Context(), number)
+	} else {
+		existing, err = s.store.GetMetadataByTitleKey(r.Context(), titleKey)
+	}
 	if err != nil {
 		s.internalError(w, "handleCreateMetadata", err)
 		return
 	}
 	if existing != nil {
 		// 创建语义下的重复不是成功：409 + 已存在 id，方便客户端转为打开既有条目。
+		detail := "番号已存在"
+		if number == "" {
+			detail = "标题已存在"
+		}
 		writeJSON(w, http.StatusConflict, map[string]any{
-			"detail": "番号已存在", "created": false, "id": existing.ID,
+			"detail": detail, "created": false, "id": existing.ID,
 		})
 		return
 	}
-	if req.ContentType == "" {
+	if req.ContentType == "" || req.ContentType == "unknown" {
 		req.ContentType = parsing.DetectContentType(number, "")
 	}
-	m := &model.Metadata{Number: number, ContentType: req.ContentType}
+	if req.ContentType == "unknown" && region != model.RegionJP {
+		req.ContentType = "uncensored"
+	}
+	m := &model.Metadata{
+		Number: number, TitleKey: titleKey, Region: region,
+		ContentType: req.ContentType, Title: title,
+	}
 	id, err := s.store.UpsertMetadata(r.Context(), m)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -93,6 +131,7 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 		Numbers     []string `json:"numbers"`
 		Scrape      *bool    `json:"scrape"`
 		ContentType string   `json:"content_type"`
+		Region      string   `json:"region"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -147,7 +186,7 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 			existed = append(existed, map[string]any{"number": number, "id": m.ID})
 			if scrape && len(m.Raw) == 0 {
 				if _, err := s.enqueue(r.Context(), "scrape", map[string]any{
-					"number": number, "content_type": m.ContentType,
+					"number": number, "region": m.Region, "content_type": m.ContentType,
 				}, 5); err == nil {
 					queued++
 				} else {
@@ -160,7 +199,14 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 		if contentType == "" || contentType == "unknown" {
 			contentType = parsing.DetectContentType(number, "")
 		}
-		item := &model.Metadata{Number: number, ContentType: contentType}
+		region := strings.TrimSpace(req.Region)
+		if region == "" {
+			region = model.RegionJP
+		}
+		if contentType == "unknown" && region != model.RegionJP {
+			contentType = "uncensored"
+		}
+		item := &model.Metadata{Number: number, Region: region, ContentType: contentType}
 		id, err := s.store.UpsertMetadata(r.Context(), item)
 		if err != nil {
 			invalid = append(invalid, map[string]any{"line": line, "reason": err.Error()})
@@ -169,7 +215,7 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 		created = append(created, map[string]any{"number": number, "id": id})
 		if scrape {
 			if _, err := s.enqueue(r.Context(), "scrape", map[string]any{
-				"number": number, "content_type": contentType,
+				"number": number, "region": region, "content_type": contentType,
 			}, 5); err == nil {
 				queued++
 			} else {
@@ -365,13 +411,21 @@ func (s *Server) handleBatchScrape(w http.ResponseWriter, r *http.Request) {
 	}
 	taskIDs := []int64{}
 	missing := []int64{}
+	skipped := []int64{}
 	for _, id := range req.IDs {
 		m, err := s.store.GetMetadata(r.Context(), id)
 		if err != nil || m == nil {
 			missing = append(missing, id)
 			continue
 		}
-		payload := map[string]any{"number": m.Number, "content_type": m.ContentType}
+		// 国产条目没有外部来源，入队只会产生空转任务。
+		if m.Region == model.RegionCN {
+			skipped = append(skipped, id)
+			continue
+		}
+		payload := map[string]any{
+			"number": m.Number, "title_key": m.TitleKey, "region": m.Region, "content_type": m.ContentType,
+		}
 		if req.UseCache != nil {
 			payload["use_cache"] = *req.UseCache
 		}
@@ -382,7 +436,7 @@ func (s *Server) handleBatchScrape(w http.ResponseWriter, r *http.Request) {
 		}
 		taskIDs = append(taskIDs, taskID)
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"task_ids": taskIDs, "missing": missing})
+	writeJSON(w, http.StatusAccepted, map[string]any{"task_ids": taskIDs, "missing": missing, "skipped": skipped})
 }
 
 func (s *Server) handleMetadataBatch(w http.ResponseWriter, r *http.Request) {
@@ -475,7 +529,9 @@ func (s *Server) handleMergeMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Rescrape {
-		if _, err := s.enqueue(r.Context(), "scrape", map[string]any{"number": target.Number}, 5); err != nil {
+		if _, err := s.enqueue(r.Context(), "scrape", map[string]any{
+			"number": target.Number, "title_key": target.TitleKey, "region": target.Region,
+		}, 5); err != nil {
 			s.internalError(w, "handleMergeMetadata", err)
 			return
 		}

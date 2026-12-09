@@ -34,6 +34,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		Name           string           `json:"name"`
 		RootPath       string           `json:"root_path"`
 		TargetRoot     string           `json:"target_root"`
+		Region         string           `json:"region"`
 		Templates      model.StringMap  `json:"templates"`
 		MoveMode       string           `json:"move_mode"`
 		Automation     string           `json:"automation"`
@@ -51,6 +52,10 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name == "" || req.RootPath == "" {
 		writeError(w, http.StatusBadRequest, "name 与 root_path 必填")
+		return
+	}
+	if req.Region != "" && !parsing.ValidRegion(req.Region) {
+		writeError(w, http.StatusBadRequest, "region 只能是 jp / cn / western")
 		return
 	}
 	// 根目录允许暂时不存在（容器挂载可能晚于建档），但要把风险当次告知，
@@ -87,10 +92,14 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		req.SubtitleExts = model.StringList(cfg.SubtitleExts)
 	}
 	lib := model.Library{
-		Name: req.Name, RootPath: req.RootPath, TargetRoot: req.TargetRoot, Templates: req.Templates,
-		MoveMode: req.MoveMode, Automation: req.Automation, AutoOrganize: req.AutoOrganize,
-		WriteNFO: writeNFO, CopyResources: copyResources, SkipPatterns: req.SkipPatterns,
-		TrailerPattern: req.TrailerPattern, MinFileSize: req.MinFileSize, SubtitleExts: req.SubtitleExts,
+		Name: req.Name, RootPath: req.RootPath, TargetRoot: req.TargetRoot, Region: req.Region,
+		Templates: req.Templates, MoveMode: req.MoveMode, Automation: req.Automation,
+		AutoOrganize: req.AutoOrganize, WriteNFO: writeNFO, CopyResources: copyResources,
+		SkipPatterns: req.SkipPatterns, TrailerPattern: req.TrailerPattern,
+		MinFileSize: req.MinFileSize, SubtitleExts: req.SubtitleExts,
+	}
+	if lib.Region == "" {
+		lib.Region = model.RegionJP
 	}
 	if len(lib.Templates) == 0 {
 		lib.Templates = model.StringMap(cfg.DefaultTemplates)
@@ -165,6 +174,13 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lib.ID = id
+	if lib.Region != "" && !parsing.ValidRegion(lib.Region) {
+		writeError(w, http.StatusBadRequest, "region 只能是 jp / cn / western")
+		return
+	}
+	if lib.Region == "" {
+		lib.Region = model.RegionJP
+	}
 	if lib.TargetRoot != "" {
 		abs, err := filepath.Abs(lib.TargetRoot)
 		if err != nil {
@@ -296,6 +312,7 @@ func (s *Server) handleListMedia(w http.ResponseWriter, r *http.Request) {
 		LibraryID:   int64(intQuery(r, "library_id")),
 		MetadataID:  int64(intQuery(r, "metadata_id")),
 		Search:      q.Get("search"),
+		Region:      q.Get("region"),
 		ContentType: q.Get("content_type"),
 		Definition:  q.Get("definition"),
 		Uncensored:  boolQuery(r, "uncensored"),

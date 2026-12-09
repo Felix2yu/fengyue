@@ -132,6 +132,159 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 	}
 }
 
+func TestScanRegistersChineseAndWestern(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	mediaDir := filepath.Join(root, "media")
+	cnDir := filepath.Join(mediaDir, "cn")
+	westernDir := filepath.Join(mediaDir, "western")
+	for _, p := range []string{filepath.Join(dataDir, "sources"), cnDir, westernDir} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cnVideo := filepath.Join(cnDir, "【张三】麻豆传媒.高清.mp4")
+	westernVideo := filepath.Join(westernDir, "Blacked.24.01.30.Some.Name.mp4")
+	for _, p := range []string{cnVideo, westernVideo} {
+		if err := os.WriteFile(p, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := store.Open(context.Background(), dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	settings, err := st.GetSettings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := make([]config.Source, 0, 1)
+	for _, source := range settings.Sources {
+		if source.ID == "local" {
+			local = append(local, source)
+		}
+	}
+	settings.Sources = local
+	if err := st.SaveSettings(context.Background(), settings); err != nil {
+		t.Fatal(err)
+	}
+	e := New(config.Config{DataDir: dataDir}, st)
+	log := func(string) {}
+
+	// 产地是媒体库属性：同样的文件名，放进不同库走不同解析路径。
+	cnLib := &model.Library{
+		Name: "cn", RootPath: cnDir, Region: model.RegionCN, MoveMode: "copy",
+		Automation: "register", Templates: model.StringMap{},
+	}
+	cnLibID, err := st.CreateLibrary(context.Background(), cnLib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	westernLib := &model.Library{
+		Name: "western", RootPath: westernDir, Region: model.RegionWestern, MoveMode: "copy",
+		Automation: "register", Templates: model.StringMap{},
+	}
+	westernLibID, err := st.CreateLibrary(context.Background(), westernLib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := e.handleScan(context.Background(),
+		&model.Task{ID: 1, Type: "scan_library", Payload: model.JSONMap{"library_id": float64(cnLibID)}}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result["files"] != 1 || result["new"] != 1 || result["skipped"] != 0 {
+		t.Fatalf("国产库 scan = %v", result)
+	}
+	result, err = e.handleScan(context.Background(),
+		&model.Task{ID: 2, Type: "scan_library", Payload: model.JSONMap{"library_id": float64(westernLibID)}}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result["files"] != 1 || result["new"] != 1 || result["skipped"] != 0 {
+		t.Fatalf("欧美库 scan = %v", result)
+	}
+
+	cn, err := st.GetMetadataByTitleKey(context.Background(), "cn:麻豆传媒")
+	if err != nil || cn == nil {
+		t.Fatalf("国产条目 = %v, %v", cn, err)
+	}
+	if cn.Region != model.RegionCN || cn.Number != "" || len(cn.Actors) != 1 || cn.Actors[0] != "张三" {
+		t.Fatalf("国产条目 = %+v", cn)
+	}
+	western, err := st.GetMetadataByTitleKey(context.Background(), "western:blacked|2024-01-30|somename")
+	if err != nil || western == nil {
+		t.Fatalf("欧美条目 = %v, %v", western, err)
+	}
+	if western.Region != model.RegionWestern || western.Title != "Some Name" {
+		t.Fatalf("欧美条目 = %+v", western)
+	}
+
+	files, total, err := st.ListMediaFiles(context.Background(), store.MediaFilter{LibraryID: cnLibID, Region: model.RegionCN})
+	if err != nil || total != 1 || len(files) != 1 || files[0].TitleKey != "cn:麻豆传媒" {
+		t.Fatalf("按产地筛选文件 = %d / %v, %v", total, files, err)
+	}
+
+	// 改库片区后重扫，已登记条目跟随对齐（片区属于媒体库，不是文件名推断）。
+	jpDir := filepath.Join(mediaDir, "jp")
+	if err := os.MkdirAll(jpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jpDir, "ABC-123.mp4"), []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jpLibID, err := st.CreateLibrary(context.Background(), &model.Library{
+		Name: "jp", RootPath: jpDir, Region: model.RegionJP, MoveMode: "copy",
+		Automation: "register", Templates: model.StringMap{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.handleScan(context.Background(),
+		&model.Task{ID: 3, Type: "scan_library", Payload: model.JSONMap{"library_id": float64(jpLibID)}}, log); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := st.GetLibrary(context.Background(), jpLibID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib.Region = model.RegionCN
+	if err := st.UpdateLibrary(context.Background(), lib); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.handleScan(context.Background(),
+		&model.Task{ID: 4, Type: "scan_library", Payload: model.JSONMap{"library_id": float64(jpLibID)}}, log); err != nil {
+		t.Fatal(err)
+	}
+	numbered, err := st.GetMetadataByNumber(context.Background(), "ABC-123")
+	if err != nil || numbered == nil || numbered.Region != model.RegionCN {
+		t.Fatalf("改片区后条目 = %+v, %v", numbered, err)
+	}
+
+	// 关键词归一：新增关键词后重扫国产库，文件名命中别名就换成规范标签。
+	aliasVideo := filepath.Join(cnDir, "【李四】MD.高清.mp4")
+	if err := os.WriteFile(aliasVideo, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveCNKeyword(context.Background(), &model.CNKeyword{
+		Keyword: "麻豆传媒", Synonyms: model.StringList{"MD"}, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.handleScan(context.Background(),
+		&model.Task{ID: 5, Type: "scan_library", Payload: model.JSONMap{"library_id": float64(cnLibID)}}, log); err != nil {
+		t.Fatal(err)
+	}
+	aliased, err := st.GetMetadataByTitleKey(context.Background(), "cn:md")
+	if err != nil || aliased == nil {
+		t.Fatalf("别名条目 = %v, %v", aliased, err)
+	}
+	if len(aliased.Tags) != 1 || aliased.Tags[0] != "麻豆传媒" {
+		t.Fatalf("归一后 tags = %v", aliased.Tags)
+	}
+}
+
 func TestMoveUsesTargetRoot(t *testing.T) {
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")

@@ -34,12 +34,17 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   GET  /api/metadata/{id}/cover    封面图：WebP 缓存/本地资源/媒体目录优先，远程回退
   POST /api/metadata/{id}/cover/refresh 清除该条目的 WebP 封面缓存
   POST /api/libraries/{id}/activity 标记媒体库磁盘已活动（外部改盘后调用）
-  GET  /api/media?library_id=&content_type=
+  GET  /api/media?library_id=&region=&content_type=
                                    媒体文件索引（含关联番号）
+  GET  /api/libraries              媒体库列表（region 为建库时指定的片区）
   GET  /api/tasks?status=failed    查询任务状态
   GET  /api/config                 查看热配置（来源与字段优先级）
   GET  /api/categories             演员/标签/片商/发行商/系列/导演聚合计数
   GET  /api/tags                   全部用户标签及挂载数
+  GET  /api/cn-keywords            国产关键词归一表（keyword + synonyms）
+  POST /api/cn-keywords            {"keyword":"麻豆传媒","synonyms":["麻豆","MD"]}
+  PATCH/DELETE /api/cn-keywords/{id}
+                                   关键词维护；重扫国产媒体库时按文件名套用
   GET  /api/actors                 演员列表（search/tag/sort_by/order）
   GET  /api/actors/{id}            演员详情与出演作品
   GET  /api/logs                   应用日志流水（level/q）；DELETE 清空
@@ -47,10 +52,11 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
 
 建档与刮削：
   POST /api/metadata               {"number":"ABC-123"} 仅建档，番号需可识别；
+                                   {"region":"cn","title":"标题"} 国产无番号建档，按标题去重；
                                    重复返回 409（含已存在 id），新建返回 201
-  POST /api/metadata/import        {"text":"ABC-123\nDEF-456","scrape":true}
+  POST /api/metadata/import        {"text":"ABC-123\nDEF-456","scrape":true,"region":"jp"}
                                    批量建档，逐行回执 invalid / existed
-  POST /api/scrape                 {"number":"ABC-123"} 发起刮削
+  POST /api/scrape                 {"number":"ABC-123"} 或 {"media_file_id":1} 发起刮削
   POST /api/metadata/batch/scrape  {"ids":[1,2]} 批量重新刮削
   POST /api/metadata/batch         {"ids":[1],"action":"favorite|unfavorite|delete"}
                                    批量接口 ids 单次最多 500 条

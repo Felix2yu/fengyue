@@ -9,13 +9,13 @@ import (
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
-const libraryCols = `id,name,root_path,target_root,templates,move_mode,automation,auto_organize,write_nfo,
+const libraryCols = `id,name,root_path,target_root,region,templates,move_mode,automation,auto_organize,write_nfo,
 copy_resources,skip_patterns,trailer_pattern,min_file_size,subtitle_extensions,created_at,updated_at`
 
 func scanLibrary(row scanner) (*model.Library, error) {
 	var l model.Library
 	var auto, nfo, copy int
-	err := row.Scan(&l.ID, &l.Name, &l.RootPath, &l.TargetRoot, &l.Templates, &l.MoveMode, &l.Automation,
+	err := row.Scan(&l.ID, &l.Name, &l.RootPath, &l.TargetRoot, &l.Region, &l.Templates, &l.MoveMode, &l.Automation,
 		&auto, &nfo, &copy, &l.SkipPatterns, &l.TrailerPattern, &l.MinFileSize,
 		&l.SubtitleExts, &l.CreatedAt, &l.UpdatedAt)
 	if err != nil {
@@ -27,10 +27,14 @@ func scanLibrary(row scanner) (*model.Library, error) {
 
 func (s *Store) CreateLibrary(ctx context.Context, l *model.Library) (int64, error) {
 	ts := now()
+	if l.Region == "" {
+		l.Region = model.RegionJP
+	}
 	l.CreatedAt, l.UpdatedAt = ts, ts
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO libraries(name,root_path,target_root,templates,move_mode,automation,auto_organize,
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO libraries(name,root_path,target_root,region,templates,move_mode,automation,auto_organize,
 		write_nfo,copy_resources,skip_patterns,trailer_pattern,min_file_size,subtitle_extensions,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, l.Name, l.RootPath, l.TargetRoot, l.Templates, l.MoveMode, l.Automation,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, l.Name, l.RootPath, l.TargetRoot, l.Region, l.Templates,
+		l.MoveMode, l.Automation,
 		boolInt(l.AutoOrganize), boolInt(l.WriteNFO), boolInt(l.CopyResources), l.SkipPatterns,
 		l.TrailerPattern, l.MinFileSize, l.SubtitleExts, ts, ts)
 	if err != nil {
@@ -57,7 +61,7 @@ func (s *Store) ListLibraries(ctx context.Context) ([]model.Library, error) {
 	for rows.Next() {
 		var l model.Library
 		var auto, nfo, copy int
-		err := rows.Scan(&l.ID, &l.Name, &l.RootPath, &l.TargetRoot, &l.Templates, &l.MoveMode,
+		err := rows.Scan(&l.ID, &l.Name, &l.RootPath, &l.TargetRoot, &l.Region, &l.Templates, &l.MoveMode,
 			&l.Automation, &auto, &nfo, &copy, &l.SkipPatterns, &l.TrailerPattern, &l.MinFileSize,
 			&l.SubtitleExts, &l.CreatedAt, &l.UpdatedAt, &l.FileCount, &l.MetadataCount)
 		if err != nil {
@@ -71,10 +75,13 @@ func (s *Store) ListLibraries(ctx context.Context) ([]model.Library, error) {
 
 func (s *Store) UpdateLibrary(ctx context.Context, l *model.Library) error {
 	l.UpdatedAt = now()
-	_, err := s.DB.ExecContext(ctx, `UPDATE libraries SET name=?,root_path=?,target_root=?,templates=?,move_mode=?,automation=?,
+	if l.Region == "" {
+		l.Region = model.RegionJP
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE libraries SET name=?,root_path=?,target_root=?,region=?,templates=?,move_mode=?,automation=?,
 		auto_organize=?,write_nfo=?,copy_resources=?,skip_patterns=?,trailer_pattern=?,min_file_size=?,
-		subtitle_extensions=?,updated_at=? WHERE id=?`, l.Name, l.RootPath, l.TargetRoot, l.Templates, l.MoveMode,
-		l.Automation, boolInt(l.AutoOrganize), boolInt(l.WriteNFO), boolInt(l.CopyResources),
+		subtitle_extensions=?,updated_at=? WHERE id=?`, l.Name, l.RootPath, l.TargetRoot, l.Region, l.Templates,
+		l.MoveMode, l.Automation, boolInt(l.AutoOrganize), boolInt(l.WriteNFO), boolInt(l.CopyResources),
 		l.SkipPatterns, l.TrailerPattern, l.MinFileSize, l.SubtitleExts, l.UpdatedAt, l.ID)
 	return err
 }
@@ -86,7 +93,7 @@ func (s *Store) DeleteLibrary(ctx context.Context, id int64) error {
 
 const mediaSelect = `SELECT mf.id,mf.path,mf.library_id,mf.metadata_id,mf.size,mf.definition,mf.mosaic,
 	mf.has_subtitle,mf.has_subtitle_in_name,mf.created_at,mf.updated_at,
-	COALESCE(m.number,''),COALESCE(m.title,''),
+	COALESCE(m.number,''),COALESCE(m.title,''),COALESCE(m.title_key,''),COALESCE(m.region,''),
 	CASE WHEN COALESCE(m.content_type,'')='uncensored' OR mf.mosaic<>''
 	          AND mf.mosaic<>'censored' THEN 1 ELSE 0 END AS uncensored,
 	CASE WHEN COALESCE(m.content_type,'')='censored' AND mf.mosaic='' THEN 1 ELSE 0 END AS censored
@@ -96,7 +103,8 @@ func scanMedia(row scanner) (*model.MediaFile, error) {
 	var f model.MediaFile
 	var sub, subName, uncensored, censored int
 	err := row.Scan(&f.ID, &f.Path, &f.LibraryID, &f.MetadataID, &f.Size, &f.Definition, &f.Mosaic,
-		&sub, &subName, &f.CreatedAt, &f.UpdatedAt, &f.Number, &f.Title, &uncensored, &censored)
+		&sub, &subName, &f.CreatedAt, &f.UpdatedAt, &f.Number, &f.Title, &f.TitleKey, &f.Region,
+		&uncensored, &censored)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +160,7 @@ type MediaFilter struct {
 	LibraryID   int64
 	MetadataID  int64
 	Search      string
+	Region      string
 	ContentType string
 	Definition  string
 	Uncensored  *bool
@@ -175,6 +184,10 @@ func (s *Store) ListMediaFiles(ctx context.Context, f MediaFilter) ([]model.Medi
 	if f.Search != "" {
 		where = append(where, `lower(mf.path) LIKE ?`)
 		args = append(args, "%"+strings.ToLower(f.Search)+"%")
+	}
+	if f.Region != "" {
+		where = append(where, `m.region=?`)
+		args = append(args, f.Region)
 	}
 	if f.ContentType != "" {
 		where = append(where, `m.content_type=?`)

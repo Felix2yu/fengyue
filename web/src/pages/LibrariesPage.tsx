@@ -32,6 +32,7 @@ type Draft = {
   name: string;
   root_path: string;
   target_root: string;
+  region: string;
   automation: string;
   move_mode: string;
   auto_organize: boolean;
@@ -48,6 +49,7 @@ function toDraft(lib: Library | null, defaults: Record<string, string> = {}): Dr
     name: lib?.name ?? '',
     root_path: lib?.root_path ?? '',
     target_root: lib?.target_root ?? '',
+    region: lib?.region ?? 'jp',
     automation: lib?.automation ?? 'register',
     move_mode: lib?.move_mode ?? 'move',
     auto_organize: lib?.auto_organize ?? false,
@@ -67,6 +69,12 @@ const moveModeLabels: Record<string, string> = {
   hardlink: '硬链接',
   symlink: '软链接',
 };
+
+const regionOptions = [
+  { value: 'jp', label: '日本', hint: '按番号识别，走日本站点刮削' },
+  { value: 'cn', label: '国产', hint: '文件名【演员】提取，关键词切词，不外部刮削' },
+  { value: 'western', label: '欧美', hint: '站点.日期.片名解析，走 ThePornDB' },
+];
 
 export default function LibrariesPage({ notify }: { notify: (text: string) => void }) {
   const [libs, setLibs] = useState<Library[]>([]);
@@ -130,6 +138,7 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
       name: draft.name,
       root_path: draft.root_path,
       target_root: draft.target_root.trim(),
+      region: draft.region,
       automation: draft.automation,
       move_mode: draft.move_mode,
       auto_organize: draft.auto_organize,
@@ -293,6 +302,13 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                 </div>
 
                 <div className="entity-tags">
+                  <Badge
+                    tone={
+                      lib.region === 'western' ? 'amber' : lib.region === 'cn' ? 'green' : 'slate'
+                    }
+                  >
+                    {regionOptions.find((option) => option.value === lib.region)?.label ?? '日本'}
+                  </Badge>
                   <Badge tone="blue" dot>
                     {automationLabel(lib.automation)}
                   </Badge>
@@ -430,6 +446,19 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
                   <option value="copy">copy · 复制</option>
                   <option value="hardlink">hardlink · 硬链接</option>
                   <option value="symlink">symlink · 软链接</option>
+                </select>
+              </Field>
+              <Field label="片区" hint="决定扫描解析与刮削链路，建库后仍可修改">
+                <select
+                  value={draft.region}
+                  onChange={(e) => setDraft({ ...draft, region: e.target.value })}
+                  className="w-full"
+                >
+                  {regionOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label} · {option.hint}
+                    </option>
+                  ))}
                 </select>
               </Field>
               <div className="sm:col-span-2">

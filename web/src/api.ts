@@ -1,6 +1,8 @@
 export interface Metadata {
   id: number;
   number: string;
+  title_key: string;
+  region: string;
   content_type: string;
   title: string;
   release_date: string;
@@ -28,6 +30,8 @@ export interface MediaFile {
   library_id: number;
   metadata_id: number | null;
   number: string;
+  title_key: string;
+  region: string;
   title: string;
   size: number;
   definition: string;
@@ -43,6 +47,7 @@ export interface Library {
   name: string;
   root_path: string;
   target_root: string;
+  region: string;
   templates: Record<string, string>;
   move_mode: string;
   automation: string;
@@ -56,6 +61,13 @@ export interface Library {
   file_count?: number;
   metadata_count?: number;
   warnings?: string[];
+}
+
+export interface CNKeyword {
+  id: number;
+  keyword: string;
+  synonyms: string[];
+  enabled: boolean;
 }
 
 export interface TaskItem {

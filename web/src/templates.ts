@@ -11,7 +11,14 @@ export interface TemplateVariable {
 
 // 与 internal/organize 的 fields 严格对应：改名必须两边同时改。
 export const templateVariables: TemplateVariable[] = [
-  { name: 'number', label: '番号', sample: 'ABC-123', note: '识别结果，原样保留不做清理' },
+  {
+    name: 'number',
+    label: '番号',
+    sample: 'ABC-123',
+    note: '识别结果，原样保留不做清理；无番号条目用标题兜底',
+  },
+  { name: 'region', label: '产地', sample: 'jp', note: 'jp / cn / western' },
+  { name: 'title_key', label: '标题键', sample: 'cn:麻豆传媒', note: '无番号条目的去重键' },
   { name: 'studio', label: '制作商', sample: 'Prestige', note: '缺失时输出 Unknown' },
   {
     name: 'title',
@@ -25,7 +32,7 @@ export const templateVariables: TemplateVariable[] = [
     name: 'content_type',
     label: '内容类型',
     sample: 'censored',
-    note: 'censored / uncensored / chinese / unknown',
+    note: 'censored / uncensored / unknown',
   },
   { name: 'definition', label: '分辨率', sample: '1080p', note: '从文件名识别，识别不到为空' },
   { name: 'mosaic', label: '马赛克标签', sample: '有码', note: '有码 / 无码 / 破解 / 流出' },
@@ -45,6 +52,8 @@ export const templateSlots: { key: string; label: string; desc: string }[] = [
 /** 预览用示例值：与 internal/organize/organize_test.go 的 TestRenderMatchesTemplatePreview 对应。 */
 export const sampleFields: Record<string, string> = {
   number: 'ABC-123',
+  region: 'jp',
+  title_key: 'jp:ABC-123',
   studio: 'Prestige',
   title: '标题示例',
   actor: '演员名',
