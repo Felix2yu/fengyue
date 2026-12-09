@@ -78,6 +78,10 @@ $RECYCLE.BIN/
 .cache/
 .tmp/
 .pnpm-store/
+# Go / gh 在本机执行构建与命令时落盘的缓存目录（根锚定，避免误伤源码里的同名目录）
+/.gocache/
+/.gomodcache/
+/.ghcache/
 *.log
 *.test
 *.tsbuildinfo
