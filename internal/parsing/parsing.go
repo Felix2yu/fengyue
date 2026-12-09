@@ -193,11 +193,14 @@ func isCNNoiseToken(token string) bool {
 	return false
 }
 
-// MatchKeywords 用国产关键词表匹配文件名。命中关键词或任一别名时：
-//   - add 返回归一后的关键词标签；
-//   - remove 返回应清掉的别名标签，避免「麻豆」和「麻豆传媒」同时挂在条目上。
-func MatchKeywords(filename string, keywords []model.CNKeyword) (add, remove []string) {
+// MatchKeywords 用国产关键词表匹配文件名。命中关键词或任一别名时返回一条命中记录：
+//   - Add 是归一后的目标写法；
+//   - Remove 是应清掉的别名标签，避免「麻豆」和「麻豆传媒」同时挂在条目上。
+//
+// Kind 决定写回位置：tag 进标签体系，studio/actor 写条目的厂牌与演员字段。
+func MatchKeywords(filename string, keywords []model.CNKeyword) []model.KeywordHit {
 	lower := strings.ToLower(filename)
+	hits := make([]model.KeywordHit, 0, 4)
 	for _, kw := range keywords {
 		if !kw.Enabled {
 			continue
@@ -219,15 +222,16 @@ func MatchKeywords(filename string, keywords []model.CNKeyword) (add, remove []s
 		if !matched {
 			continue
 		}
-		add = appendTag(add, name)
+		hit := model.KeywordHit{Kind: model.NormalizeKeywordKind(kw.Kind), Add: name}
 		for _, synonym := range kw.Synonyms {
 			synonym = strings.TrimSpace(synonym)
 			if synonym != "" && !strings.EqualFold(synonym, name) {
-				remove = appendTag(remove, synonym)
+				hit.Remove = appendTag(hit.Remove, synonym)
 			}
 		}
+		hits = append(hits, hit)
 	}
-	return add, remove
+	return hits
 }
 
 // appendTag 忽略大小写去重后再追加。

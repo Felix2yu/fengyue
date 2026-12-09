@@ -21,8 +21,9 @@ func (s *Server) handleListMetadata(w http.ResponseWriter, r *http.Request) {
 	items, total, err := s.store.ListMetadata(r.Context(), store.MetadataFilter{
 		Search: q.Get("search"), Number: q.Get("number"), Region: q.Get("region"),
 		ContentType: q.Get("content_type"),
-		Actor:       q.Get("actor"), Tag: q.Get("tag"), LibraryID: int64(intQuery(r, "library_id")),
-		Studio: q.Get("studio"), Publisher: q.Get("publisher"),
+		Actor:       q.Get("actor"), Tag: q.Get("tag"), TagID: int64(intQuery(r, "tag_id")),
+		LibraryID: int64(intQuery(r, "library_id")),
+		Studio:    q.Get("studio"), Publisher: q.Get("publisher"),
 		Series: q.Get("series"), Director: q.Get("director"),
 		Favorite: favorite, FavoriteTag: cfg.FeatureTags.Favorite,
 		Offset: offset, Limit: limit, Sort: q.Get("sort_by"), Order: q.Get("order"),
@@ -628,13 +629,4 @@ func (s *Server) handleMetadataTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"user_tags": tags})
-}
-
-func (s *Server) handleListTags(w http.ResponseWriter, r *http.Request) {
-	tags, err := s.store.ListUserTags(r.Context())
-	if err != nil {
-		s.internalError(w, "handleListTags", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": tags})
 }

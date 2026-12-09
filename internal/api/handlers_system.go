@@ -40,9 +40,14 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   GET  /api/tasks?status=failed    查询任务状态
   GET  /api/config                 查看热配置（来源与字段优先级）
   GET  /api/categories             演员/标签/片商/发行商/系列/导演聚合计数
-  GET  /api/tags                   全部用户标签及挂载数
-  GET  /api/cn-keywords            国产关键词归一表（keyword + synonyms）
-  POST /api/cn-keywords            {"keyword":"麻豆传媒","synonyms":["麻豆","MD"]}
+  GET  /api/tags?status=&q=        标签规范词列表（含别名与挂载数）
+  POST /api/tags                   {"label_zh":"巨乳","label_en":"Big Tits","aliases":["big-tits"]}
+  PATCH /api/tags/{id}             改中文名/英文名/作用域/状态（active 审核通过、hidden 隐藏）
+  POST /api/tags/{id}/merge        {"target_id":5} 合并标签，不可撤销
+  POST /api/tags/{id}/aliases      {"alias":"x","action":"attach|detach"}
+  GET  /api/cn-keywords            国产关键词归一表（keyword + kind + synonyms）
+  POST /api/cn-keywords            {"keyword":"麻豆传媒","kind":"tag","synonyms":["麻豆","MD"]}
+                                   kind：tag 写标签、studio 写厂牌、actor 写演员
   PATCH/DELETE /api/cn-keywords/{id}
                                    关键词维护；重扫国产媒体库时按文件名套用
   GET  /api/actors                 演员列表（search/tag/sort_by/order）

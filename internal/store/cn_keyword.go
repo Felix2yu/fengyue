@@ -9,15 +9,16 @@ import (
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
-const cnKeywordCols = `id,keyword,synonyms,enabled,created_at,updated_at`
+const cnKeywordCols = `id,keyword,kind,synonyms,enabled,created_at,updated_at`
 
 func scanCNKeyword(row scanner) (*model.CNKeyword, error) {
 	var k model.CNKeyword
 	var enabled int
-	if err := row.Scan(&k.ID, &k.Keyword, &k.Synonyms, &enabled, &k.CreatedAt, &k.UpdatedAt); err != nil {
+	if err := row.Scan(&k.ID, &k.Keyword, &k.Kind, &k.Synonyms, &enabled, &k.CreatedAt, &k.UpdatedAt); err != nil {
 		return nil, err
 	}
 	k.Enabled = enabled != 0
+	k.Kind = model.NormalizeKeywordKind(k.Kind)
 	return &k, nil
 }
 
@@ -60,10 +61,11 @@ func (s *Store) SaveCNKeyword(ctx context.Context, k *model.CNKeyword) (int64, e
 		return 0, fmt.Errorf("关键词不能为空")
 	}
 	k.Synonyms = normalizeSynonyms(k.Synonyms, k.Keyword)
+	k.Kind = model.NormalizeKeywordKind(k.Kind)
 	ts := now()
 	if k.ID > 0 {
-		_, err := s.DB.ExecContext(ctx, `UPDATE cn_keywords SET keyword=?,synonyms=?,enabled=?,updated_at=? WHERE id=?`,
-			k.Keyword, k.Synonyms, boolInt(k.Enabled), ts, k.ID)
+		_, err := s.DB.ExecContext(ctx, `UPDATE cn_keywords SET keyword=?,kind=?,synonyms=?,enabled=?,updated_at=? WHERE id=?`,
+			k.Keyword, k.Kind, k.Synonyms, boolInt(k.Enabled), ts, k.ID)
 		if err != nil {
 			return 0, fmt.Errorf("保存关键词失败: %w", err)
 		}
@@ -76,8 +78,8 @@ func (s *Store) SaveCNKeyword(ctx context.Context, k *model.CNKeyword) (int64, e
 		return 0, err
 	}
 	k.CreatedAt, k.UpdatedAt = ts, ts
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO cn_keywords(keyword,synonyms,enabled,created_at,updated_at)
-		VALUES(?,?,?,?,?)`, k.Keyword, k.Synonyms, boolInt(k.Enabled), ts, ts)
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO cn_keywords(keyword,kind,synonyms,enabled,created_at,updated_at)
+		VALUES(?,?,?,?,?,?)`, k.Keyword, k.Kind, k.Synonyms, boolInt(k.Enabled), ts, ts)
 	if err != nil {
 		return 0, fmt.Errorf("新增关键词失败: %w", err)
 	}

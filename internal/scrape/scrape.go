@@ -556,7 +556,8 @@ func Aggregate(results []Result, cfg config.Settings, routeKeys ...string) (map[
 			}
 			continue
 		}
-		if field == "fanart" {
+		// 剧照与标签都不是互斥字段：多来源取并集，换源重抓不会整体跳变。
+		if field == "fanart" || field == "tags" {
 			merged := model.StringList{}
 			firstSite := ""
 			for _, site := range order {

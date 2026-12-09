@@ -4,13 +4,23 @@ import { api, type CNKeyword } from '../api';
 import { Badge, Button, IconButton, SectionTitle } from './ui';
 import { useConfirm } from '../confirm';
 
-// 同义词归一：文件名命中关键词或任一别名时，统一打上关键词标签。
+// 同义词归一：文件名命中关键词或任一别名时，按类型写入标签、厂牌或演员。
+const kinds = [
+  { value: 'tag', label: '标签' },
+  { value: 'studio', label: '厂牌' },
+  { value: 'actor', label: '演员' },
+];
+
+const kindLabel = (kind: string) => kinds.find((item) => item.value === kind)?.label ?? kind;
+
 export function CNKeywords({ notify }: { notify: (text: string) => void }) {
   const [items, setItems] = useState<CNKeyword[]>([]);
   const [keyword, setKeyword] = useState('');
+  const [kind, setKind] = useState('tag');
   const [synonyms, setSynonyms] = useState('');
   const [editing, setEditing] = useState<CNKeyword | null>(null);
   const [editKeyword, setEditKeyword] = useState('');
+  const [editKind, setEditKind] = useState('tag');
   const [editSynonyms, setEditSynonyms] = useState('');
   const [busy, setBusy] = useState(false);
   const confirm = useConfirm();
@@ -40,7 +50,7 @@ export function CNKeywords({ notify }: { notify: (text: string) => void }) {
     try {
       await api<CNKeyword>('/api/cn-keywords', {
         method: 'POST',
-        body: JSON.stringify({ keyword: keyword.trim(), synonyms: splitSynonyms(synonyms) }),
+        body: JSON.stringify({ keyword: keyword.trim(), kind, synonyms: splitSynonyms(synonyms) }),
       });
       setKeyword('');
       setSynonyms('');
@@ -56,6 +66,7 @@ export function CNKeywords({ notify }: { notify: (text: string) => void }) {
   const startEdit = (item: CNKeyword) => {
     setEditing(item);
     setEditKeyword(item.keyword);
+    setEditKind(item.kind || 'tag');
     setEditSynonyms(item.synonyms.join(', '));
   };
 
@@ -67,6 +78,7 @@ export function CNKeywords({ notify }: { notify: (text: string) => void }) {
         method: 'PATCH',
         body: JSON.stringify({
           keyword: editKeyword.trim(),
+          kind: editKind,
           synonyms: splitSynonyms(editSynonyms),
         }),
       });
@@ -113,7 +125,8 @@ export function CNKeywords({ notify }: { notify: (text: string) => void }) {
         国产关键词归一
       </SectionTitle>
       <p className="mb-2 text-[11px] leading-5 text-ink-mute">
-        手动维护国产片关键词与同义词。重新扫描国产媒体库时，文件名命中关键词或任一别名，就给条目打上关键词标签，并把别名标签替换掉。
+        手动维护国产片关键词与同义词。重新扫描国产媒体库时，文件名命中关键词或任一别名，
+        就按类型写入：标签进标签体系（并替换掉别名标签），厂牌写 studio，演员追加到演员名单。
       </p>
       <div className="flex max-h-[300px] flex-col gap-1.5 overflow-y-auto pr-1">
         {items.map((item) =>
@@ -129,6 +142,18 @@ export function CNKeywords({ notify }: { notify: (text: string) => void }) {
                 placeholder="关键词"
                 aria-label="关键词"
               />
+              <select
+                value={editKind}
+                onChange={(event) => setEditKind(event.target.value)}
+                className="w-20 shrink-0 text-[11.5px]"
+                aria-label="命中类型"
+              >
+                {kinds.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
               <input
                 value={editSynonyms}
                 onChange={(event) => setEditSynonyms(event.target.value)}
@@ -155,10 +180,19 @@ export function CNKeywords({ notify }: { notify: (text: string) => void }) {
                 aria-label={`启用 ${item.keyword}`}
               />
               <div className="min-w-0 flex-1">
-                <div
-                  className={`truncate text-[12px] ${item.enabled ? 'text-ink' : 'text-ink-mute'}`}
-                >
-                  {item.keyword}
+                <div className="flex items-center gap-1.5">
+                  <Badge
+                    tone={
+                      item.kind === 'studio' ? 'green' : item.kind === 'actor' ? 'amber' : 'blue'
+                    }
+                  >
+                    {kindLabel(item.kind)}
+                  </Badge>
+                  <span
+                    className={`truncate text-[12px] ${item.enabled ? 'text-ink' : 'text-ink-mute'}`}
+                  >
+                    {item.keyword}
+                  </span>
                 </div>
                 <div className="truncate text-[10px] text-ink-mute">
                   {item.synonyms.length ? item.synonyms.join(' / ') : '无同义词'}
@@ -187,6 +221,18 @@ export function CNKeywords({ notify }: { notify: (text: string) => void }) {
           placeholder="关键词，如 麻豆传媒"
           aria-label="新增关键词"
         />
+        <select
+          value={kind}
+          onChange={(event) => setKind(event.target.value)}
+          className="w-full sm:w-24"
+          aria-label="新增关键词类型"
+        >
+          {kinds.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
         <input
           value={synonyms}
           onChange={(event) => setSynonyms(event.target.value)}

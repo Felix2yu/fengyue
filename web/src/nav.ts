@@ -11,12 +11,14 @@ import {
   Rss,
   ScrollText,
   Settings2,
+  Tags,
   type LucideIcon,
 } from 'lucide-react';
 
 export type Tab =
   | 'overview'
   | 'categories'
+  | 'tags'
   | 'actors'
   | 'metadata'
   | 'media'
@@ -47,6 +49,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
     items: [
       { id: 'metadata', label: '片库', description: '番号条目与来源择优', icon: Clapperboard },
       { id: 'categories', label: '分类', description: '演员 / 标签 / 制作信息导航', icon: Boxes },
+      { id: 'tags', label: '标签', description: '规范词审核、合并与别名', icon: Tags },
       { id: 'actors', label: '演员', description: '演员头像墙与资料', icon: CircleUserRound },
       { id: 'media', label: '媒体文件', description: '本地视频索引', icon: FolderTree },
       { id: 'libraries', label: '媒体库', description: '目录、模板与自动化', icon: Library },

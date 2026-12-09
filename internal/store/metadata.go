@@ -8,10 +8,11 @@ import (
 	"strings"
 
 	"github.com/Felix2yu/fengyue/internal/model"
+	tagnorm "github.com/Felix2yu/fengyue/internal/tags"
 )
 
 const metadataCols = `id,number,title_key,region,content_type,title,release_date,studio,publisher,series,director,
-actors,tags,plot,poster_url,thumb_url,fanart,scores,raw,field_sources,locked_fields,created_at,updated_at`
+actors,plot,poster_url,thumb_url,fanart,scores,raw,field_sources,locked_fields,created_at,updated_at`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -21,7 +22,7 @@ func scanMetadata(row scanner) (*model.Metadata, error) {
 	var m model.Metadata
 	err := row.Scan(
 		&m.ID, &m.Number, &m.TitleKey, &m.Region, &m.ContentType, &m.Title, &m.ReleaseDate, &m.Studio,
-		&m.Publisher, &m.Series, &m.Director, &m.Actors, &m.Tags, &m.Plot,
+		&m.Publisher, &m.Series, &m.Director, &m.Actors, &m.Plot,
 		&m.PosterURL, &m.ThumbURL, &m.Fanart, &m.Scores, &m.Raw, &m.FieldSources,
 		&m.LockedFields, &m.CreatedAt, &m.UpdatedAt,
 	)
@@ -39,6 +40,7 @@ type MetadataFilter struct {
 	ContentType string
 	Actor       string
 	Tag         string
+	TagID       int64
 	Studio      string
 	Publisher   string
 	Series      string
@@ -52,8 +54,9 @@ type MetadataFilter struct {
 	FavoriteTag string
 }
 
-// CategoryCount 是分类菜单的一项：值 + 挂载条目数。
+// CategoryCount 是分类菜单的一项：值 + 挂载条目数。标签项额外带上规范词 id，供精确筛选。
 type CategoryCount struct {
+	ID    int64  `json:"id,omitempty"`
 	Value string `json:"value"`
 	Count int    `json:"count"`
 }
@@ -64,7 +67,13 @@ func (s *Store) GetMetadata(ctx context.Context, id int64) (*model.Metadata, err
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
-	return m, err
+	if err != nil || m == nil {
+		return m, err
+	}
+	if m.Tags, err = s.metadataTagLabels(ctx, id); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // GetMetadataByNumber 按番号取条目（大小写不敏感）。空番号没有查询意义，直接返回 nil。
@@ -77,7 +86,13 @@ func (s *Store) GetMetadataByNumber(ctx context.Context, number string) (*model.
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
-	return m, err
+	if err != nil || m == nil {
+		return m, err
+	}
+	if m.Tags, err = s.metadataTagLabels(ctx, m.ID); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // GetMetadataByTitleKey 按标题键取条目，用于没有番号的国产/欧美片去重。
@@ -90,7 +105,13 @@ func (s *Store) GetMetadataByTitleKey(ctx context.Context, titleKey string) (*mo
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
-	return m, err
+	if err != nil || m == nil {
+		return m, err
+	}
+	if m.Tags, err = s.metadataTagLabels(ctx, m.ID); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // findExisting 按番号优先、标题键兜底查找已有条目。
@@ -116,16 +137,19 @@ func (s *Store) UpsertMetadata(ctx context.Context, m *model.Metadata) (int64, e
 		ts := now()
 		m.CreatedAt, m.UpdatedAt = ts, ts
 		res, err := s.DB.ExecContext(ctx, `INSERT INTO metadata(number,title_key,region,content_type,title,release_date,studio,publisher,series,
-			director,actors,tags,plot,poster_url,thumb_url,fanart,scores,raw,field_sources,locked_fields,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			director,actors,plot,poster_url,thumb_url,fanart,scores,raw,field_sources,locked_fields,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			m.Number, m.TitleKey, m.Region, m.ContentType, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series,
-			m.Director, m.Actors, m.Tags, m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores,
+			m.Director, m.Actors, m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores,
 			m.Raw, m.FieldSources, m.LockedFields, m.CreatedAt, m.UpdatedAt)
 		if err != nil {
 			return 0, fmt.Errorf("创建条目失败: %w", err)
 		}
 		m.ID, err = res.LastInsertId()
 		if err != nil {
+			return 0, err
+		}
+		if m.Tags, err = s.syncMetadataTags(ctx, m.ID, m.Tags, m.Region, tagSource(m)); err != nil {
 			return 0, err
 		}
 		if err := s.syncMetadataActors(ctx, m.ID, m.Actors); err != nil {
@@ -136,13 +160,20 @@ func (s *Store) UpsertMetadata(ctx context.Context, m *model.Metadata) (int64, e
 	m.ID = existing.ID
 	m.CreatedAt = existing.CreatedAt
 	m.UpdatedAt = now()
+	// 调用方没有加载标签（Tags 为 nil）时保留原值；显式空切片才会清空。
+	if m.Tags == nil {
+		m.Tags = existing.Tags
+	}
 	_, err = s.DB.ExecContext(ctx, `UPDATE metadata SET title_key=?,region=?,content_type=?,title=?,release_date=?,studio=?,publisher=?,series=?,
-		director=?,actors=?,tags=?,plot=?,poster_url=?,thumb_url=?,fanart=?,scores=?,raw=?,field_sources=?,
+		director=?,actors=?,plot=?,poster_url=?,thumb_url=?,fanart=?,scores=?,raw=?,field_sources=?,
 		locked_fields=?,updated_at=? WHERE id=?`,
 		m.TitleKey, m.Region, m.ContentType, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director,
-		m.Actors, m.Tags, m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores, m.Raw,
+		m.Actors, m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores, m.Raw,
 		m.FieldSources, m.LockedFields, m.UpdatedAt, m.ID)
 	if err != nil {
+		return 0, err
+	}
+	if m.Tags, err = s.syncMetadataTags(ctx, m.ID, m.Tags, m.Region, tagSource(m)); err != nil {
 		return 0, err
 	}
 	if err := s.syncMetadataActors(ctx, m.ID, m.Actors); err != nil {
@@ -153,71 +184,123 @@ func (s *Store) UpsertMetadata(ctx context.Context, m *model.Metadata) (int64, e
 
 // UpdateMetadata 写回已有条目。
 func (s *Store) UpdateMetadata(ctx context.Context, m *model.Metadata) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m.Tags == nil {
+		tags, err := s.metadataTagLabels(ctx, m.ID)
+		if err != nil {
+			return err
+		}
+		m.Tags = tags
+	}
 	m.UpdatedAt = now()
 	_, err := s.DB.ExecContext(ctx, `UPDATE metadata SET title_key=?,region=?,title=?,release_date=?,studio=?,publisher=?,series=?,director=?,
-		actors=?,tags=?,plot=?,poster_url=?,thumb_url=?,fanart=?,scores=?,raw=?,field_sources=?,
+		actors=?,plot=?,poster_url=?,thumb_url=?,fanart=?,scores=?,raw=?,field_sources=?,
 		locked_fields=?,updated_at=? WHERE id=?`,
-		m.TitleKey, m.Region, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director, m.Actors, m.Tags,
+		m.TitleKey, m.Region, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director, m.Actors,
 		m.Plot, m.PosterURL, m.ThumbURL, m.Fanart, m.Scores, m.Raw, m.FieldSources,
 		m.LockedFields, m.UpdatedAt, m.ID)
 	if err != nil {
 		return err
 	}
-	return s.SyncMetadataActors(ctx, m.ID, m.Actors)
+	if m.Tags, err = s.syncMetadataTags(ctx, m.ID, m.Tags, m.Region, tagSource(m)); err != nil {
+		return err
+	}
+	return s.syncMetadataActors(ctx, m.ID, m.Actors)
 }
 
-// ApplyMetadataTags 合并关键词归一结果：追加归一后的标签、移除被替换的同义词。
-// 只改 tags 列，不刷新 updated_at：重复扫描不应打乱片库排序。
-func (s *Store) ApplyMetadataTags(ctx context.Context, id int64, add, remove []string) (bool, error) {
-	if len(add) == 0 && len(remove) == 0 {
+// ApplyKeywordHits 合并关键词命中：标签走规范词关联，厂牌与演员写条目字段。
+// 只改命中涉及的列，不刷新 updated_at：重复扫描不应打乱片库排序。
+func (s *Store) ApplyKeywordHits(ctx context.Context, id int64, hits []model.KeywordHit) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(hits) == 0 {
 		return false, nil
 	}
 	m, err := s.GetMetadata(ctx, id)
 	if err != nil || m == nil {
 		return false, err
 	}
+	add := make([]string, 0, len(hits))
+	remove := []string{}
+	studio := ""
+	actors := append(model.StringList{}, m.Actors...)
+	for _, hit := range hits {
+		switch hit.Kind {
+		case model.KeywordKindStudio:
+			// 厂牌只在空值时补写：不覆盖外部来源已经抓到的值。
+			if studio == "" && m.Studio == "" && hit.Add != "" {
+				studio = hit.Add
+			}
+		case model.KeywordKindActor:
+			if hit.Add != "" && !containsFold(actors, hit.Add) {
+				actors = append(actors, hit.Add)
+			}
+		default:
+			if hit.Add != "" {
+				add = append(add, hit.Add)
+			}
+			remove = append(remove, hit.Remove...)
+		}
+	}
+	before := strings.Join(m.Tags, "\x00")
+	next := mergeTagNames(m.Tags, add, remove)
+	labels, err := s.syncMetadataTags(ctx, id, next, m.Region, "keyword")
+	if err != nil {
+		return false, err
+	}
+	changed := strings.Join(labels, "\x00") != before
+	if studio != "" || len(actors) != len(m.Actors) {
+		newStudio := m.Studio
+		if newStudio == "" {
+			newStudio = studio
+		}
+		if _, err := s.DB.ExecContext(ctx, `UPDATE metadata SET studio=?,actors=? WHERE id=?`,
+			newStudio, actors, id); err != nil {
+			return false, fmt.Errorf("写回关键词字段失败: %w", err)
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
+// mergeTagNames 把 add 并入现有标签、按 remove 剔掉别名，保持原有顺序并去重。
+func mergeTagNames(existing, add, remove []string) model.StringList {
 	drop := make(map[string]bool, len(remove))
 	for _, tag := range remove {
-		if key := strings.ToLower(strings.TrimSpace(tag)); key != "" {
+		if key := tagnorm.Normalize(tag); key != "" {
 			drop[key] = true
 		}
 	}
-	seen := make(map[string]bool, len(m.Tags)+len(add))
-	tags := make(model.StringList, 0, len(m.Tags)+len(add))
-	for _, tag := range m.Tags {
-		value := strings.TrimSpace(tag)
-		key := strings.ToLower(value)
-		if value == "" || drop[key] || seen[key] {
+	next := make(model.StringList, 0, len(existing)+len(add))
+	seen := make(map[string]bool, len(existing)+len(add))
+	for _, tag := range existing {
+		key := tagnorm.Normalize(tag)
+		if key == "" || drop[key] || seen[key] {
 			continue
 		}
 		seen[key] = true
-		tags = append(tags, value)
+		next = append(next, tag)
 	}
 	for _, tag := range add {
-		value := strings.TrimSpace(tag)
-		key := strings.ToLower(value)
-		if value == "" || seen[key] {
+		key := tagnorm.Normalize(tag)
+		if key == "" || seen[key] {
 			continue
 		}
 		seen[key] = true
-		tags = append(tags, value)
+		next = append(next, tag)
 	}
-	if len(tags) == len(m.Tags) {
-		same := true
-		for i := range tags {
-			if tags[i] != m.Tags[i] {
-				same = false
-				break
-			}
-		}
-		if same {
-			return false, nil
+	return next
+}
+
+// containsFold 判断字符串列表是否已含某个值（大小写与空白不敏感）。
+func containsFold(list []string, value string) bool {
+	for _, item := range list {
+		if strings.EqualFold(strings.TrimSpace(item), strings.TrimSpace(value)) {
+			return true
 		}
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE metadata SET tags=? WHERE id=?`, tags, id); err != nil {
-		return false, err
-	}
-	return true, nil
+	return false
 }
 
 // SetMetadataRegion 把条目对齐到所在媒体库的片区。
@@ -255,12 +338,23 @@ func (s *Store) ListMetadata(ctx context.Context, f MetadataFilter) ([]model.Met
 		where = append(where, `instr(lower(actors), lower(?))>0`)
 		args = append(args, f.Actor)
 	}
-	// 分类菜单点选后是精确筛选，和 tag 的子串匹配保持一致：都走 lower 比较。
+	// 分类菜单点选后是精确筛选（tag_id）；输入框里的标签是跨规范名与别名的模糊搜索。
+	if f.TagID > 0 {
+		where = append(where, `EXISTS(SELECT 1 FROM metadata_tags mt WHERE mt.metadata_id=m.id AND mt.tag_id=?)`)
+		args = append(args, f.TagID)
+	}
+	if f.Tag != "" {
+		like := "%" + strings.ToLower(f.Tag) + "%"
+		normalized := "%" + tagnorm.Normalize(f.Tag) + "%"
+		where = append(where, `EXISTS(SELECT 1 FROM metadata_tags mt JOIN tags t ON t.id=mt.tag_id
+			WHERE mt.metadata_id=m.id AND (lower(t.label_zh) LIKE ? OR lower(t.label_en) LIKE ?
+			OR EXISTS(SELECT 1 FROM tag_aliases ta WHERE ta.tag_id=t.id AND ta.norm_alias LIKE ?)))`)
+		args = append(args, like, like, normalized)
+	}
 	for _, pair := range []struct {
 		value string
 		expr  string
 	}{
-		{f.Tag, `instr(lower(tags), lower(?))>0`},
 		{f.Studio, `lower(studio)=lower(?)`},
 		{f.Publisher, `lower(publisher)=lower(?)`},
 		{f.Series, `lower(series)=lower(?)`},
@@ -311,20 +405,29 @@ func (s *Store) ListMetadata(ctx context.Context, f MetadataFilter) ([]model.Met
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
 	items := make([]model.Metadata, 0, limit)
 	for rows.Next() {
 		m, err := scanMetadata(rows)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, errors.Join(err, rows.Close())
 		}
 		items = append(items, *m)
 	}
-	return items, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, errors.Join(err, rows.Close())
+	}
+	// 连接池只有一条连接：必须先关闭结果集，才能再查标签。
+	if err := rows.Close(); err != nil {
+		return nil, 0, err
+	}
+	if err := s.attachMetadataTags(ctx, items); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
 }
 
 // ListCategories 聚合分类菜单：片商/发行商/系列/导演直接分组，
-// 演员与标签是 JSON 数组列，用 json_each 展开。空值不计入。
+// 演员走实体表，标签走规范词关联表。空值不计入。
 func (s *Store) ListCategories(ctx context.Context) (map[string][]CategoryCount, error) {
 	out := map[string][]CategoryCount{
 		"studio": {}, "publisher": {}, "series": {}, "director": {},
@@ -347,38 +450,47 @@ func (s *Store) ListCategories(ctx context.Context) (map[string][]CategoryCount,
 			return nil, err
 		}
 	}
-	for _, col := range []string{"actor", "tag"} {
-		column := "actors"
-		if col == "tag" {
-			column = "tags"
-		}
-		query := `SELECT j.value, count(DISTINCT m.id) FROM metadata m, json_each(m.` + column + `) j
+	// 演员走 actor 实体：合并后的作品归到同一人，别名也能作为入口。
+	actorQuery := `SELECT a.name, count(DISTINCT ma.metadata_id) FROM actors a
+		JOIN metadata_actors ma ON ma.actor_id=a.id GROUP BY lower(a.name)
+		ORDER BY count(DISTINCT ma.metadata_id) DESC, a.name ASC`
+	var actorCount int
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM actors`).Scan(&actorCount); err == nil && actorCount == 0 {
+		actorQuery = `SELECT j.value, count(DISTINCT m.id) FROM metadata m, json_each(m.actors) j
 			WHERE trim(j.value)<>'' GROUP BY lower(j.value)
 			ORDER BY count(DISTINCT m.id) DESC, j.value ASC`
-		// 演员优先走 actor 实体：合并后的作品归到同一人，别名也能作为入口。
-		// 历史库里还没有 actor 行时退回 metadata.actors 的 JSON 数组。
-		if col == "actor" {
-			var n int
-			if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM actors`).Scan(&n); err == nil && n > 0 {
-				query = `SELECT a.name, count(DISTINCT ma.metadata_id) FROM actors a
-					JOIN metadata_actors ma ON ma.actor_id=a.id GROUP BY lower(a.name)
-					ORDER BY count(DISTINCT ma.metadata_id) DESC, a.name ASC`
-			}
+	}
+	rows, err := s.DB.QueryContext(ctx, actorQuery)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var c CategoryCount
+		if err := rows.Scan(&c.Value, &c.Count); err != nil {
+			return nil, errors.Join(err, rows.Close())
 		}
-		rows, err := s.DB.QueryContext(ctx, query)
-		if err != nil {
-			return nil, err
+		out["actor"] = append(out["actor"], c)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	// 只有审核通过的规范词进入导航；pending 仍可在详情页看到与筛选。
+	rows, err = s.DB.QueryContext(ctx, `SELECT t.id,t.label_zh,count(DISTINCT mt.metadata_id)
+		FROM tags t JOIN metadata_tags mt ON mt.tag_id=t.id
+		WHERE t.status='active'
+		GROUP BY t.id ORDER BY count(DISTINCT mt.metadata_id) DESC, t.label_zh ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var c CategoryCount
+		if err := rows.Scan(&c.ID, &c.Value, &c.Count); err != nil {
+			return nil, errors.Join(err, rows.Close())
 		}
-		for rows.Next() {
-			var c CategoryCount
-			if err := rows.Scan(&c.Value, &c.Count); err != nil {
-				return nil, errors.Join(err, rows.Close())
-			}
-			out[col] = append(out[col], c)
-		}
-		if err := rows.Close(); err != nil {
-			return nil, err
-		}
+		out["tag"] = append(out["tag"], c)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -413,6 +525,13 @@ func (s *Store) MergeMetadata(ctx context.Context, targetID, sourceID int64) err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_user_tags(metadata_id,tag_id)
 		SELECT ?,tag_id FROM metadata_user_tags WHERE metadata_id=?`, targetID, sourceID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_tags(metadata_id,tag_id,source)
+		SELECT ?,tag_id,source FROM metadata_tags WHERE metadata_id=?`, targetID, sourceID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM metadata_tags WHERE metadata_id=?`, sourceID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM comments WHERE metadata_id=?`, sourceID); err != nil {
@@ -468,26 +587,6 @@ func (s *Store) SetMetadataTag(ctx context.Context, metadataID int64, tagName st
 		return err
 	}
 	return tx.Commit()
-}
-
-// ListUserTags 返回全部用户标签及挂载数。
-func (s *Store) ListUserTags(ctx context.Context) ([]map[string]any, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT ut.id,ut.name,count(mut.metadata_id) FROM user_tags ut
-		LEFT JOIN metadata_user_tags mut ON mut.tag_id=ut.id GROUP BY ut.id ORDER BY ut.name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []map[string]any{}
-	for rows.Next() {
-		var id, count int64
-		var name string
-		if err := rows.Scan(&id, &name, &count); err != nil {
-			return nil, err
-		}
-		out = append(out, map[string]any{"id": id, "name": name, "count": count})
-	}
-	return out, rows.Err()
 }
 
 // Comments 返回条目评论。

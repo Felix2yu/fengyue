@@ -19,6 +19,7 @@ internal/resource/    URL → 本地文件的一等存储
 internal/scheduler/   cron 触发器
 internal/scrape/      多来源抓取与字段择优
 internal/store/       SQLite 单一数据源
+internal/tags/        标签归一化纯函数（NFKC、大小写、分隔符、复数）
 internal/task/        持久化队列与副作用处理器
 internal/web/         go:embed 位（dist 由前端构建同步）
 web/                  React + TypeScript + Vite + Tailwind 前端工程

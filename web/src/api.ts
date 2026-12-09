@@ -66,8 +66,23 @@ export interface Library {
 export interface CNKeyword {
   id: number;
   keyword: string;
+  kind: string;
   synonyms: string[];
   enabled: boolean;
+}
+
+/** 标签体系的规范词：中文名必填，别名只作为解析入口。 */
+export interface Tag {
+  id: number;
+  key: string;
+  label_zh: string;
+  label_en: string;
+  scope: string;
+  status: string;
+  aliases: string[];
+  count: number;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface TaskItem {

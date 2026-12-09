@@ -19,6 +19,7 @@ func (s *Server) handleListCNKeywords(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreateCNKeyword(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Keyword  string           `json:"keyword"`
+		Kind     string           `json:"kind"`
 		Synonyms model.StringList `json:"synonyms"`
 		Enabled  *bool            `json:"enabled"`
 	}
@@ -34,7 +35,10 @@ func (s *Server) handleCreateCNKeyword(w http.ResponseWriter, r *http.Request) {
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	keyword := &model.CNKeyword{Keyword: req.Keyword, Synonyms: req.Synonyms, Enabled: enabled}
+	keyword := &model.CNKeyword{
+		Keyword: req.Keyword, Kind: model.NormalizeKeywordKind(req.Kind),
+		Synonyms: req.Synonyms, Enabled: enabled,
+	}
 	id, err := s.store.SaveCNKeyword(r.Context(), keyword)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

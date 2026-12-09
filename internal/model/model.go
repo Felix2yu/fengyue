@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // StringList 是 JSON 数组列。
@@ -222,15 +223,64 @@ type Metadata struct {
 	UpdatedAt    string     `json:"updated_at"`
 }
 
+// 标签状态：pending 是自动建档待审核，active 进入分类导航，hidden 只保留关联不导航。
+const (
+	TagStatusPending = "pending"
+	TagStatusActive  = "active"
+	TagStatusHidden  = "hidden"
+)
+
+// 关键词命中类型：tag 写入标签体系，studio/actor 写入条目的厂牌与演员字段。
+const (
+	KeywordKindTag    = "tag"
+	KeywordKindStudio = "studio"
+	KeywordKindActor  = "actor"
+)
+
+// Tag 是标签体系的规范词。别名不在这里落库，只在需要展示时带回。
+type Tag struct {
+	ID        int64      `json:"id"`
+	Key       string     `json:"key"`
+	LabelZH   string     `json:"label_zh"`
+	LabelEN   string     `json:"label_en"`
+	Scope     string     `json:"scope"`
+	Status    string     `json:"status"`
+	Aliases   StringList `json:"aliases"`
+	Count     int        `json:"count"`
+	CreatedAt string     `json:"created_at"`
+	UpdatedAt string     `json:"updated_at"`
+}
+
+// KeywordHit 是一次文件名关键词命中的归一结果：Add 是统一后的写法，
+// Remove 是应清掉的历史别名标签，避免同一语义挂多条。
+type KeywordHit struct {
+	Kind   string
+	Add    string
+	Remove []string
+}
+
 // CNKeyword 是国产文件名关键词归一表。
-// 文件名命中 Keyword 或任一 Synonyms 时，统一打上 Keyword 这个标签，实现同义词归一。
+// 文件名命中 Keyword 或任一 Synonyms 时，按 Kind 写入标签、厂牌或演员。
 type CNKeyword struct {
 	ID        int64      `json:"id"`
 	Keyword   string     `json:"keyword"`
+	Kind      string     `json:"kind"`
 	Synonyms  StringList `json:"synonyms"`
 	Enabled   bool       `json:"enabled"`
 	CreatedAt string     `json:"created_at"`
 	UpdatedAt string     `json:"updated_at"`
+}
+
+// NormalizeKeywordKind 把外部输入收敛到三种命中类型，未知值按标签处理。
+func NormalizeKeywordKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case KeywordKindStudio:
+		return KeywordKindStudio
+	case KeywordKindActor:
+		return KeywordKindActor
+	default:
+		return KeywordKindTag
+	}
 }
 
 // Actor 是从影片演员名单沉淀出的独立实体；作品通过 metadata_actors 关联。

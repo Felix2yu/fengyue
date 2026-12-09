@@ -149,20 +149,35 @@ func TestParseChineseNameNoise(t *testing.T) {
 
 func TestMatchKeywords(t *testing.T) {
 	keywords := []model.CNKeyword{
-		{Keyword: "麻豆传媒", Synonyms: model.StringList{"麻豆", "MD"}, Enabled: true},
+		{Keyword: "麻豆传媒", Kind: model.KeywordKindTag, Synonyms: model.StringList{"麻豆", "MD"}, Enabled: true},
 		{Keyword: "糖心", Synonyms: model.StringList{"糖心传媒"}, Enabled: false},
+		{Keyword: "星空传媒", Kind: model.KeywordKindStudio, Enabled: true},
+		{Keyword: "三上悠亚", Kind: model.KeywordKindActor, Enabled: true},
+		{Keyword: "无类型", Enabled: true},
 	}
-	add, remove := MatchKeywords("【张三】麻豆.MD-0123.1080P.mp4", keywords)
-	if len(add) != 1 || add[0] != "麻豆传媒" {
-		t.Fatalf("add = %v", add)
+	hits := MatchKeywords("【张三】麻豆.MD-0123.1080P.mp4", keywords)
+	if len(hits) != 1 || hits[0].Add != "麻豆传媒" || hits[0].Kind != model.KeywordKindTag {
+		t.Fatalf("hits = %+v", hits)
 	}
-	if len(remove) != 2 || remove[0] != "麻豆" || remove[1] != "MD" {
-		t.Fatalf("remove = %v", remove)
+	if len(hits[0].Remove) != 2 || hits[0].Remove[0] != "麻豆" || hits[0].Remove[1] != "MD" {
+		t.Fatalf("remove = %v", hits[0].Remove)
 	}
 	// 停用条目与未命中的条目都不参与。
-	add, remove = MatchKeywords("无关文件名.mp4", keywords)
-	if len(add) != 0 || len(remove) != 0 {
-		t.Fatalf("未命中 = %v / %v", add, remove)
+	if hits := MatchKeywords("无关文件名.mp4", keywords); len(hits) != 0 {
+		t.Fatalf("未命中 = %+v", hits)
+	}
+	// kind 缺省按标签处理，厂牌与演员关键词各自带出 kind。
+	studio := MatchKeywords("星空传媒-001.mp4", keywords)
+	if len(studio) != 1 || studio[0].Kind != model.KeywordKindStudio {
+		t.Fatalf("厂牌命中 = %+v", studio)
+	}
+	actor := MatchKeywords("三上悠亚-001.mp4", keywords)
+	if len(actor) != 1 || actor[0].Kind != model.KeywordKindActor {
+		t.Fatalf("演员命中 = %+v", actor)
+	}
+	plain := MatchKeywords("无类型-001.mp4", keywords)
+	if len(plain) != 1 || plain[0].Kind != model.KeywordKindTag {
+		t.Fatalf("缺省类型 = %+v", plain)
 	}
 }
 

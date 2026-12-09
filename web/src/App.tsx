@@ -17,6 +17,7 @@ import OverviewPage from './pages/OverviewPage';
 import { useThemeMode } from './theme';
 import SchedulesPage from './pages/SchedulesPage';
 import SettingsPage from './pages/SettingsPage';
+import TagsPage from './pages/TagsPage';
 import TasksPage from './pages/TasksPage';
 
 function BrandMark({ size = 34 }: { size?: number }) {
@@ -302,6 +303,7 @@ export default function App() {
         <div className="min-h-0 flex-1 overflow-hidden p-4 lg:p-6">
           {tab === 'overview' && <OverviewPage notify={notify} onNavigate={navigate} />}
           {tab === 'categories' && <CategoriesPage notify={notify} onNavigate={navigate} />}
+          {tab === 'tags' && <TagsPage notify={notify} />}
           {tab === 'actors' && <ActorsPage notify={notify} />}
           {tab === 'metadata' && <MetadataPage notify={notify} />}
           {tab === 'media' && <MediaPage notify={notify} />}

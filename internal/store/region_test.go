@@ -56,7 +56,7 @@ func TestMetadataWithoutNumberUsesTitleKey(t *testing.T) {
 	}
 }
 
-// legacyMetadataSchema 是 region/title_key 之前的表结构：number 整列唯一。
+// legacyMetadataSchema 是标签体系之前的表结构：metadata 带 tags 列、number 整列唯一。
 const legacyMetadataSchema = `
 CREATE TABLE metadata (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,7 +83,8 @@ CREATE TABLE metadata (
 );
 `
 
-func TestMigrateLegacyMetadata(t *testing.T) {
+// 项目处于起步阶段：结构版本不符时直接丢弃旧库，不迁移历史数据。
+func TestOpenDiscardsIncompatibleSchema(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "fengyue.db")
 	db, err := sql.Open("sqlite", "file:"+dbPath)
@@ -107,15 +108,18 @@ func TestMigrateLegacyMetadata(t *testing.T) {
 	}
 	defer s.Close()
 
-	got, err := s.GetMetadataByNumber(context.Background(), "ABC-123")
-	if err != nil || got == nil {
-		t.Fatalf("迁移后查询 = %v, %v", got, err)
+	if got, err := s.GetMetadataByNumber(context.Background(), "ABC-123"); err != nil || got != nil {
+		t.Fatalf("旧库应被丢弃: %+v, %v", got, err)
 	}
-	if got.Region != model.RegionCN || got.ContentType != "uncensored" {
-		t.Fatalf("旧 chinese 行迁移 = %+v", got)
+	var version int
+	if err := s.DB.QueryRowContext(context.Background(), `PRAGMA user_version`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != schemaVersion {
+		t.Fatalf("user_version = %d", version)
 	}
 
-	// 去掉整列唯一约束后，多条空番号可以共存。
+	// 重建后的表允许无番号条目共存，并且旧 tags 列已不存在。
 	for _, key := range []string{"cn:甲", "cn:乙"} {
 		if _, err := s.UpsertMetadata(context.Background(), &model.Metadata{
 			Region: model.RegionCN, TitleKey: key, Title: key, ContentType: "uncensored",

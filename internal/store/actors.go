@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -248,16 +249,24 @@ func (s *Store) ActorWorks(ctx context.Context, actorID int64, limit int) ([]mod
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
 	out := []model.Metadata{}
 	for rows.Next() {
 		m, err := scanMetadata(rows)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, errors.Join(err, rows.Close())
 		}
 		out = append(out, *m)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, errors.Join(err, rows.Close())
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, err
+	}
+	if err := s.attachMetadataTags(ctx, out); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 func (s *Store) UpsertActor(ctx context.Context, a *model.Actor, fields map[string]any, sources model.StringMap) error {

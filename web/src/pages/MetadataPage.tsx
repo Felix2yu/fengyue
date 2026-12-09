@@ -135,6 +135,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const region = params.get('region') ?? '';
   const actor = params.get('actor') ?? '';
   const tag = params.get('tag') ?? '';
+  const tagId = params.get('tag_id') ?? '';
   const studio = params.get('studio') ?? '';
   const publisher = params.get('publisher') ?? '';
   const series = params.get('series') ?? '';
@@ -151,7 +152,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const setContentType = (value: string) => setParams({ type: value, offset: undefined });
   const setRegion = (value: string) => setParams({ region: value, offset: undefined });
   const setActor = (value: string) => setParams({ actor: value, offset: undefined });
-  const setTag = (value: string) => setParams({ tag: value, offset: undefined });
+  const setTag = (value: string) => setParams({ tag: value, tag_id: undefined, offset: undefined });
   const setFavorite = (value: string) => setParams({ favorite: value, offset: undefined });
   const setSort = (value: string) => setParams({ sort: value });
   const setOrder = (value: string) => setParams({ order: value });
@@ -195,6 +196,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
           content_type: contentType,
           actor,
           tag,
+          tag_id: tagId || undefined,
           studio,
           publisher,
           series,
@@ -232,6 +234,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
     contentType,
     actor,
     tag,
+    tagId,
     studio,
     publisher,
     series,

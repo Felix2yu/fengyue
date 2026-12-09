@@ -24,8 +24,18 @@ func TestCategoriesAndActorSync(t *testing.T) {
 	if len(groups["studio"]) != 1 || groups["studio"][0].Value != "Prestige" || groups["studio"][0].Count != 1 {
 		t.Fatalf("studio categories = %v", groups["studio"])
 	}
-	if len(groups["actor"]) != 2 || len(groups["tag"]) != 2 {
-		t.Fatalf("actor/tag categories = %v / %v", groups["actor"], groups["tag"])
+	if len(groups["actor"]) != 2 {
+		t.Fatalf("actor categories = %v", groups["actor"])
+	}
+	// 自动建档的标签是 pending：先进详情、不进导航，审核通过后才出现在分类菜单。
+	if len(groups["tag"]) != 0 {
+		t.Fatalf("pending 标签不应进入导航: %v", groups["tag"])
+	}
+	if _, err := s.DB.ExecContext(context.Background(), `UPDATE tags SET status='active'`); err != nil {
+		t.Fatal(err)
+	}
+	if groups, err = s.ListCategories(context.Background()); err != nil || len(groups["tag"]) != 2 {
+		t.Fatalf("tag categories = %v, %v", groups["tag"], err)
 	}
 
 	actors, total, err := s.ListActors(context.Background(), ActorFilter{})

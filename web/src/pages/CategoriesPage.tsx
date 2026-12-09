@@ -13,6 +13,7 @@ import {
 import type { Tab } from '../nav';
 
 interface CategoryCount {
+  id?: number;
   value: string;
   count: number;
 }
@@ -125,7 +126,12 @@ export default function CategoriesPage({
                 <button
                   key={item.value}
                   onClick={() =>
-                    onNavigate('metadata', `${current.param}=${encodeURIComponent(item.value)}`)
+                    onNavigate(
+                      'metadata',
+                      current.key === 'tag' && item.id
+                        ? `tag_id=${item.id}&tag=${encodeURIComponent(item.value)}`
+                        : `${current.param}=${encodeURIComponent(item.value)}`,
+                    )
                   }
                   className="flex items-center gap-2 rounded-xl border border-line bg-tint px-3 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-tint-strong"
                 >

@@ -167,9 +167,9 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 				result["new"] = result["new"].(int) + 1
 			}
 			if len(cnKeywords) > 0 {
-				add, remove := parsing.MatchKeywords(entry.Name(), cnKeywords)
-				if len(add) > 0 || len(remove) > 0 {
-					changed, err := e.store.ApplyMetadataTags(ctx, m.ID, add, remove)
+				hits := parsing.MatchKeywords(entry.Name(), cnKeywords)
+				if len(hits) > 0 {
+					changed, err := e.store.ApplyKeywordHits(ctx, m.ID, hits)
 					if err != nil {
 						failures = append(failures, fmt.Sprintf("%s: 关键词归一失败 (%v)", path, err))
 						log(fmt.Sprintf("关键词归一失败 %s: %v", path, err))

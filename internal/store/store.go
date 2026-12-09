@@ -46,127 +46,48 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 
 func (s *Store) Close() error { return s.DB.Close() }
 
-func (s *Store) migrate(ctx context.Context) error {
-	if _, err := s.DB.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("数据库迁移失败: %w", err)
-	}
-	// CREATE TABLE IF NOT EXISTS 不会给既有库补列，按列信息幂等升级。
-	libCols, err := tableColumns(ctx, s.DB, "libraries")
-	if err != nil {
-		return err
-	}
-	if !libCols["target_root"] {
-		if _, err := s.DB.ExecContext(ctx, `ALTER TABLE libraries ADD COLUMN target_root TEXT NOT NULL DEFAULT ''`); err != nil {
-			return fmt.Errorf("迁移整理目标位置失败: %w", err)
-		}
-	}
-	// 库级产地：老库默认日本，新库在建档时选择。
-	if !libCols["region"] {
-		if _, err := s.DB.ExecContext(ctx, `ALTER TABLE libraries ADD COLUMN region TEXT NOT NULL DEFAULT 'jp'`); err != nil {
-			return fmt.Errorf("迁移媒体库产地失败: %w", err)
-		}
-	}
-	return s.migrateMetadata(ctx)
-}
+// schemaVersion 是数据库结构版本。项目处于起步阶段，数据可以丢弃：
+// 版本不符时整体重建，不做逐列/逐表迁移。
+const schemaVersion = 2
 
-// migrateMetadata 给历史库补 region/title_key 并解除 number 的整列唯一约束：
-// 国产与部分欧美条目没有番号，多行空 number 不能互相冲突，唯一性改为部分索引。
-func (s *Store) migrateMetadata(ctx context.Context) error {
-	cols, err := tableColumns(ctx, s.DB, "metadata")
-	if err != nil {
-		return err
+func (s *Store) migrate(ctx context.Context) error {
+	var version int
+	if err := s.DB.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return fmt.Errorf("读取数据库版本失败: %w", err)
 	}
-	if !cols["region"] || !cols["title_key"] {
-		if err := s.rebuildMetadata(ctx); err != nil {
+	if version != schemaVersion {
+		if err := s.resetSchema(ctx); err != nil {
 			return err
 		}
 	}
-	if _, err := s.DB.ExecContext(ctx, `
-CREATE INDEX IF NOT EXISTS idx_metadata_updated ON metadata(updated_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_metadata_number ON metadata(number) WHERE number<>'';
-CREATE UNIQUE INDEX IF NOT EXISTS idx_metadata_title_key ON metadata(title_key) WHERE title_key<>'';`); err != nil {
-		return fmt.Errorf("创建条目索引失败: %w", err)
+	if _, err := s.DB.ExecContext(ctx, schema); err != nil {
+		return fmt.Errorf("创建数据库结构失败: %w", err)
+	}
+	if _, err := s.DB.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version=%d`, schemaVersion)); err != nil {
+		return fmt.Errorf("写入数据库版本失败: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) rebuildMetadata(ctx context.Context) error {
-	// 重建表：SQLite 无法删除列级 UNIQUE，只能新建表搬迁数据。
-	statements := []string{
-		`CREATE TABLE metadata_rebuild (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	number TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
-	title_key TEXT NOT NULL DEFAULT '',
-	region TEXT NOT NULL DEFAULT 'jp',
-	content_type TEXT NOT NULL DEFAULT 'unknown',
-	title TEXT NOT NULL DEFAULT '',
-	release_date TEXT NOT NULL DEFAULT '',
-	studio TEXT NOT NULL DEFAULT '',
-	publisher TEXT NOT NULL DEFAULT '',
-	series TEXT NOT NULL DEFAULT '',
-	director TEXT NOT NULL DEFAULT '',
-	actors TEXT NOT NULL DEFAULT '[]',
-	tags TEXT NOT NULL DEFAULT '[]',
-	plot TEXT NOT NULL DEFAULT '',
-	poster_url TEXT NOT NULL DEFAULT '',
-	thumb_url TEXT NOT NULL DEFAULT '',
-	fanart TEXT NOT NULL DEFAULT '[]',
-	scores TEXT NOT NULL DEFAULT '{}',
-	raw TEXT NOT NULL DEFAULT '{}',
-	field_sources TEXT NOT NULL DEFAULT '{}',
-	locked_fields TEXT NOT NULL DEFAULT '[]',
-	created_at TEXT NOT NULL,
-	updated_at TEXT NOT NULL
-)`,
-		`INSERT INTO metadata_rebuild(id,number,title_key,region,content_type,title,release_date,studio,
-	publisher,series,director,actors,tags,plot,poster_url,thumb_url,fanart,scores,raw,field_sources,
-	locked_fields,created_at,updated_at)
-	SELECT id,number,'',
-	CASE content_type WHEN 'chinese' THEN 'cn' WHEN 'western' THEN 'western' ELSE 'jp' END,
-	CASE content_type WHEN 'chinese' THEN 'uncensored' WHEN 'western' THEN 'uncensored' ELSE content_type END,
-	title,release_date,studio,publisher,series,director,actors,tags,plot,poster_url,thumb_url,fanart,
-	scores,raw,field_sources,locked_fields,created_at,updated_at
-	FROM metadata`,
-		`DROP TABLE metadata`,
-		`ALTER TABLE metadata_rebuild RENAME TO metadata`,
-	}
-	// 外键在重建期间必须关闭：metadata 被 media_files / comments 等表引用。
+// resetSchema 丢弃全部旧表后重建。旧库、旧版本、实验数据都按同一路径处理。
+func (s *Store) resetSchema(ctx context.Context) error {
 	if _, err := s.DB.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
 		return fmt.Errorf("关闭外键检查失败: %w", err)
 	}
 	defer func() { _, _ = s.DB.ExecContext(ctx, `PRAGMA foreign_keys=ON`) }()
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("开始条目表迁移失败: %w", err)
+	tables := []string{
+		"settings", "metadata", "libraries", "media_files", "resources", "tasks", "task_logs",
+		"feeds", "feed_items", "schedules", "comments", "user_tags", "cn_keywords",
+		"metadata_user_tags", "actors", "metadata_actors", "actor_user_tags", "thumbnails",
+		"library_scan_state", "app_logs", "tags", "tag_aliases", "metadata_tags",
+		"metadata_rebuild",
 	}
-	for _, stmt := range statements {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return errors.Join(fmt.Errorf("迁移条目表失败: %w", err), tx.Rollback())
+	for _, table := range tables {
+		if _, err := s.DB.ExecContext(ctx, `DROP TABLE IF EXISTS `+table); err != nil {
+			return fmt.Errorf("清理旧表 %s 失败: %w", table, err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("提交条目表迁移失败: %w", err)
 	}
 	return nil
-}
-
-func tableColumns(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
-	if err != nil {
-		return nil, fmt.Errorf("检查 %s 表结构失败: %w", table, err)
-	}
-	defer rows.Close()
-	cols := map[string]bool{}
-	for rows.Next() {
-		var cid, notnull, pk int
-		var name, typ string
-		var dflt any
-		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
-			return nil, fmt.Errorf("读取 %s 表结构失败: %w", table, err)
-		}
-		cols[name] = true
-	}
-	return cols, rows.Err()
 }
 
 const schema = `
@@ -187,7 +108,6 @@ CREATE TABLE IF NOT EXISTS metadata (
   series TEXT NOT NULL DEFAULT '',
   director TEXT NOT NULL DEFAULT '',
   actors TEXT NOT NULL DEFAULT '[]',
-  tags TEXT NOT NULL DEFAULT '[]',
   plot TEXT NOT NULL DEFAULT '',
   poster_url TEXT NOT NULL DEFAULT '',
   thumb_url TEXT NOT NULL DEFAULT '',
@@ -313,6 +233,7 @@ CREATE TABLE IF NOT EXISTS user_tags (
 CREATE TABLE IF NOT EXISTS cn_keywords (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   keyword TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  kind TEXT NOT NULL DEFAULT 'tag',
   synonyms TEXT NOT NULL DEFAULT '[]',
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
@@ -325,7 +246,37 @@ CREATE TABLE IF NOT EXISTS metadata_user_tags (
 );
 CREATE INDEX IF NOT EXISTS idx_metadata_updated ON metadata(updated_at DESC);
 -- 无番号的国产/欧美条目共用空 number，唯一性只能落在非空值上。
--- 这两个索引在迁移后再建：历史库还没有 title_key 列。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_metadata_number ON metadata(number) WHERE number<>'';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_metadata_title_key ON metadata(title_key) WHERE title_key<>'';
+-- 标签体系：规范词 + 多语言别名 + 条目关联。原始写法只存在于别名与 raw 快照里。
+CREATE TABLE IF NOT EXISTS tags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL UNIQUE,
+  label_zh TEXT NOT NULL,
+  label_en TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT 'global',
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tag_aliases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  norm_alias TEXT NOT NULL,
+  raw_alias TEXT NOT NULL,
+  lang TEXT NOT NULL DEFAULT 'unknown',
+  scope TEXT NOT NULL DEFAULT 'global',
+  source TEXT NOT NULL DEFAULT '',
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  UNIQUE(norm_alias, scope)
+);
+CREATE INDEX IF NOT EXISTS idx_tag_aliases_tag ON tag_aliases(tag_id);
+CREATE TABLE IF NOT EXISTS metadata_tags (
+  metadata_id INTEGER NOT NULL REFERENCES metadata(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  source TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(metadata_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS idx_metadata_tags_tag ON metadata_tags(tag_id);
 CREATE TABLE IF NOT EXISTS actors (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL COLLATE NOCASE UNIQUE,
