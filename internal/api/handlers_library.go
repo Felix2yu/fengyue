@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,10 +14,10 @@ import (
 	"github.com/Felix2yu/fengyue/internal/store"
 )
 
-func (s *Server) handleListLibraries(w http.ResponseWriter, _ *http.Request) {
-	items, err := s.store.ListLibraries()
+func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ListLibraries(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListLibraries", err)
 		return
 	}
 	// 列表也带上目录警告：库建好后根目录被删/被移走是最常见的「扫描不到文件」成因，
@@ -66,9 +68,9 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		req.TargetRoot = abs
 	}
-	cfg, err := s.store.GetSettings()
+	cfg, err := s.store.GetSettings(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleCreateLibrary", err)
 		return
 	}
 	writeNFO, copyResources := true, true
@@ -107,7 +109,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	if lib.Automation == "" {
 		lib.Automation = "register"
 	}
-	id, err := s.store.CreateLibrary(&lib)
+	id, err := s.store.CreateLibrary(r.Context(), &lib)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, friendlyLibraryError(err))
 		return
@@ -153,7 +155,7 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	lib, err := s.store.GetLibrary(id)
+	lib, err := s.store.GetLibrary(r.Context(), id)
 	if err != nil || lib == nil {
 		writeError(w, http.StatusNotFound, "媒体库不存在")
 		return
@@ -179,7 +181,7 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "move 模式必须指定整理目标位置 target_root")
 		return
 	}
-	if err := s.store.UpdateLibrary(lib); err != nil {
+	if err := s.store.UpdateLibrary(r.Context(), lib); err != nil {
 		writeError(w, http.StatusBadRequest, friendlyLibraryError(err))
 		return
 	}
@@ -194,16 +196,16 @@ func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	// 删库会级联删掉该库的全部文件索引，磁盘文件与条目本身保留；
 	// 删之前把数量报给前端，确认文案才说得准。
-	files, err := s.store.CountLibraryMediaFiles(id)
+	files, err := s.store.CountLibraryMediaFiles(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleDeleteLibrary", err)
 		return
 	}
-	if err := s.store.DeleteLibrary(id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.DeleteLibrary(r.Context(), id); err != nil {
+		s.internalError(w, "handleDeleteLibrary", err)
 		return
 	}
-	orphans, err := s.store.CountOrphanMetadata()
+	orphans, err := s.store.CountOrphanMetadata(r.Context())
 	if err != nil {
 		orphans = 0
 	}
@@ -218,8 +220,10 @@ func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.store.MarkLibraryActivity(id)
-	taskID, err := s.enqueue("scan_library", map[string]any{"library_id": id}, 5)
+	if err := s.store.MarkLibraryActivity(r.Context(), id); err != nil {
+		log.Printf("标记媒体库 %d 活动失败: %v", id, err)
+	}
+	taskID, err := s.enqueue(r.Context(), "scan_library", map[string]any{"library_id": id}, 5)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -233,12 +237,12 @@ func (s *Server) handleLibraryActivity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err := s.store.GetLibrary(id); err != nil {
+	if _, err := s.store.GetLibrary(r.Context(), id); err != nil {
 		writeError(w, http.StatusNotFound, "媒体库不存在")
 		return
 	}
-	if err := s.store.MarkLibraryActivity(id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.MarkLibraryActivity(r.Context(), id); err != nil {
+		s.internalError(w, "handleLibraryActivity", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -252,14 +256,14 @@ func (s *Server) handleOrganizeLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	lib, err := s.store.GetLibrary(id)
+	lib, err := s.store.GetLibrary(r.Context(), id)
 	if err != nil || lib == nil {
 		writeError(w, http.StatusNotFound, "媒体库不存在")
 		return
 	}
-	rows, err := s.store.ListMediaPathRows(id)
+	rows, err := s.store.ListMediaPathRows(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleOrganizeLibrary", err)
 		return
 	}
 	queued, skipped := 0, 0
@@ -271,12 +275,12 @@ func (s *Server) handleOrganizeLibrary(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		// 已有同参数的排队 / 运行中任务时不再重复入队，避免连点造成多次搬移。
-		active, err := s.store.HasActiveTaskWithPayload("organize", string(b))
+		active, err := s.store.HasActiveTaskWithPayload(r.Context(), "organize", string(b))
 		if err != nil || active {
 			skipped++
 			continue
 		}
-		if _, err := s.enqueue("organize", payload, 5); err != nil {
+		if _, err := s.enqueue(r.Context(), "organize", payload, 5); err != nil {
 			skipped++
 			continue
 		}
@@ -288,7 +292,7 @@ func (s *Server) handleOrganizeLibrary(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListMedia(w http.ResponseWriter, r *http.Request) {
 	offset, limit := pageQuery(r)
 	q := r.URL.Query()
-	items, total, err := s.store.ListMediaFiles(store.MediaFilter{
+	items, total, err := s.store.ListMediaFiles(r.Context(), store.MediaFilter{
 		LibraryID:   int64(intQuery(r, "library_id")),
 		MetadataID:  int64(intQuery(r, "metadata_id")),
 		Search:      q.Get("search"),
@@ -298,7 +302,7 @@ func (s *Server) handleListMedia(w http.ResponseWriter, r *http.Request) {
 		Offset:      offset, Limit: limit, Sort: q.Get("sort_by"), Order: q.Get("order"),
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListMedia", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, model.Page[model.MediaFile]{Items: items, Total: total, Offset: offset, Limit: limit})
@@ -312,9 +316,12 @@ func (s *Server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	changed, err := s.store.DeleteMediaFiles(req.IDs)
+	if batchTooLarge(w, len(req.IDs)) {
+		return
+	}
+	changed, err := s.store.DeleteMediaFiles(r.Context(), req.IDs)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleDeleteMedia", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": changed})
@@ -336,7 +343,7 @@ func (s *Server) handleScrape(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.MediaFileID > 0 {
-		s.markMediaActivity(req.MediaFileID)
+		s.markMediaActivity(r.Context(), req.MediaFileID)
 	}
 	if req.Number != "" {
 		number := parsing.NormalizeNumber(req.Number)
@@ -352,7 +359,7 @@ func (s *Server) handleScrape(w http.ResponseWriter, r *http.Request) {
 	if req.UseCache != nil {
 		payload["use_cache"] = *req.UseCache
 	}
-	taskID, err := s.enqueue("scrape", payload, 5)
+	taskID, err := s.enqueue(r.Context(), "scrape", payload, 5)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -367,13 +374,13 @@ func (s *Server) handleDetachMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	f, err := s.store.GetMediaFile(id)
+	f, err := s.store.GetMediaFile(r.Context(), id)
 	if err != nil || f == nil {
 		writeError(w, http.StatusNotFound, "媒体文件不存在")
 		return
 	}
-	if err := s.store.DetachMediaMetadata(id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.DetachMediaMetadata(r.Context(), id); err != nil {
+		s.internalError(w, "handleDetachMedia", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"detached": id, "number": f.Number})
@@ -387,8 +394,8 @@ func (s *Server) handleOrganize(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "media_file_id 必填")
 		return
 	}
-	s.markMediaActivity(req.MediaFileID)
-	taskID, err := s.enqueue("organize", map[string]any{"media_file_id": req.MediaFileID}, 5)
+	s.markMediaActivity(r.Context(), req.MediaFileID)
+	taskID, err := s.enqueue(r.Context(), "organize", map[string]any{"media_file_id": req.MediaFileID}, 5)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -396,16 +403,18 @@ func (s *Server) handleOrganize(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})
 }
 
-func (s *Server) markMediaActivity(mediaFileID int64) {
-	f, err := s.store.GetMediaFile(mediaFileID)
+func (s *Server) markMediaActivity(ctx context.Context, mediaFileID int64) {
+	f, err := s.store.GetMediaFile(ctx, mediaFileID)
 	if err != nil || f == nil {
 		return
 	}
-	_ = s.store.MarkLibraryActivity(f.LibraryID)
+	if err := s.store.MarkLibraryActivity(ctx, f.LibraryID); err != nil {
+		log.Printf("标记媒体库 %d 活动失败: %v", f.LibraryID, err)
+	}
 }
 
-func (s *Server) handleCleanup(w http.ResponseWriter, _ *http.Request) {
-	taskID, err := s.enqueue("cleanup", map[string]any{}, 0)
+func (s *Server) handleCleanup(w http.ResponseWriter, r *http.Request) {
+	taskID, err := s.enqueue(r.Context(), "cleanup", map[string]any{}, 0)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

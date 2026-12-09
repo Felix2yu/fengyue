@@ -66,6 +66,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/tasks/{id}", s.handleGetTask)
 	m.HandleFunc("GET /api/tasks/{id}/logs", s.handleTaskLogs)
 	m.HandleFunc("POST /api/tasks/batch", s.handleTaskBatch)
+	m.HandleFunc("GET /api/tasks/worker", s.handleWorkerStatus)
 	m.HandleFunc("POST /api/tasks/worker", s.handleWorkerControl)
 
 	m.HandleFunc("GET /api/feeds", s.handleListFeeds)

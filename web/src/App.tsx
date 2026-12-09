@@ -173,13 +173,22 @@ export default function App() {
           </div>
           <input
             type="password"
+            name="token"
+            autoComplete="current-password"
+            aria-label="访问令牌"
+            aria-invalid={loginError ? true : undefined}
+            aria-describedby={loginError ? 'login-error' : undefined}
             value={token}
             onChange={(e) => setToken(e.target.value)}
             placeholder="访问令牌"
             className="w-full"
             autoFocus
           />
-          {loginError && <div className="mt-2 text-[12px] text-rose-ink">{loginError}</div>}
+          {loginError && (
+            <div id="login-error" role="alert" className="mt-2 text-[12px] text-rose-ink">
+              {loginError}
+            </div>
+          )}
           <Button type="submit" variant="primary" className="mt-4 w-full" disabled={loggingIn}>
             {loggingIn ? <Spinner /> : <KeyRound size={14} />} 登录
           </Button>
@@ -311,7 +320,12 @@ export default function App() {
       {quick && <BatchImportModal notify={notify} onClose={() => setQuick(false)} />}
 
       {toast && (
-        <div key={toast.id} className="toast animate-toast-in fixed right-5 bottom-5 z-[60]">
+        <div
+          key={toast.id}
+          role="status"
+          aria-live="polite"
+          className="toast animate-toast-in fixed right-5 bottom-5 z-[60]"
+        >
           <span className="toast__icon">
             <Check size={12} />
           </span>

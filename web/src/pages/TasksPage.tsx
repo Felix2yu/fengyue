@@ -18,6 +18,8 @@ import {
   IconButton,
   PageToolbar,
   type Tone,
+  Loading,
+  ErrorState,
 } from '../components/ui';
 import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
@@ -87,30 +89,40 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
   const [refresh, setRefresh] = useState(0);
   const confirm = useConfirm();
   const limit = 50;
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     const load = () => {
       api<TaskPage>(`/api/tasks${query({ status, type, offset, limit })}`)
         .then((res) => {
+          if (cancelled) return;
           setTasks(res.items);
           setTotal(res.total);
           setCounts(res.counts ?? {});
+          setLoadError('');
+          setLoading(false);
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (cancelled) return;
+          setLoadError(err.message);
+          setLoading(false);
+        });
     };
     load();
     // 页面在后台时不轮询，避免长时间停留在其它标签页仍持续拉全表。
     const timer = setInterval(() => {
       if (!document.hidden) load();
     }, 3000);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [status, type, offset, refresh, notify]);
 
   useEffect(() => {
-    api<{ paused: boolean }>('/api/tasks/worker', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    })
+    api<{ paused: boolean }>('/api/tasks/worker')
       .then((res) => setPaused(res.paused))
       .catch(() => undefined);
   }, [refresh]);
@@ -191,6 +203,7 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
         </span>
         <select
           value={status}
+          aria-label="任务状态"
           onChange={(e) => {
             setStatus(e.target.value);
             setOffset(0);
@@ -206,6 +219,7 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
         </select>
         <select
           value={type}
+          aria-label="任务类型"
           onChange={(e) => {
             setType(e.target.value);
             setOffset(0);
@@ -296,7 +310,17 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
       </div>
 
       <div className="panel min-h-0 max-h-full overflow-auto">
-        {tasks.length === 0 ? (
+        {loading && tasks.length === 0 ? (
+          <Loading />
+        ) : loadError ? (
+          <ErrorState
+            text={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setRefresh((v) => v + 1);
+            }}
+          />
+        ) : tasks.length === 0 ? (
           <Empty text="没有匹配的任务" icon={<Activity size={20} />} />
         ) : (
           <table className="table-base">
@@ -326,8 +350,15 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
               {tasks.map((task) => (
                 <tr
                   key={task.id}
+                  tabIndex={0}
+                  aria-label={`查看任务 ${task.id} 详情`}
                   className={`cursor-pointer ${selected.has(task.id) ? 'is-selected' : ''}`}
                   onClick={() => setDetail(task)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                    e.preventDefault();
+                    setDetail(task);
+                  }}
                 >
                   <td onClick={(e) => e.stopPropagation()}>
                     <input

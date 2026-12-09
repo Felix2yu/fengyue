@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -13,6 +14,17 @@ import (
 )
 
 var runtimeDigitsRE = regexp.MustCompile(`\d+`)
+
+// queryAll 执行写死在代码里的 XPath 查询；查询本身是常量，出错只可能来自
+// 文档解析异常，这里记日志并返回空列表，不再把错误吞进 _。
+func queryAll(n *html.Node, expr string) []*html.Node {
+	nodes, err := htmlquery.QueryAll(n, expr)
+	if err != nil {
+		log.Printf("XPath 查询失败 %s: %v", expr, err)
+		return nil
+	}
+	return nodes
+}
 
 func parseRuntime(text string) any {
 	match := runtimeDigitsRE.FindString(text)
@@ -86,7 +98,7 @@ func registerAirav() {
 				if err != nil {
 					return "", err
 				}
-				items, _ := htmlquery.QueryAll(doc, `//div[contains(@class,"oneVideo")]`)
+				items := queryAll(doc, `//div[contains(@class,"oneVideo")]`)
 				for _, item := range items {
 					href := xfirst(item, `.//a/@href`)
 					heading := xfirst(item, `.//h5`)
@@ -178,7 +190,7 @@ func registerFreejavbt() {
 				if err != nil {
 					return "", err
 				}
-				items, _ := htmlquery.QueryAll(doc, `//div[contains(@class,"category-page") and contains(@class,"video-list-item")]`)
+				items := queryAll(doc, `//div[contains(@class,"category-page") and contains(@class,"video-list-item")]`)
 				for _, item := range items {
 					href := xfirst(item, `.//a/@href`)
 					if href != "" && numberMatch(numberFromURL(href), q.Number) == 2 {
@@ -198,7 +210,7 @@ func registerFreejavbt() {
 				title = strings.TrimSpace(title[len(number):])
 			}
 			fields := map[string]any{"number": numberFromURL(detailURL), "title": title}
-			rows, _ := htmlquery.QueryAll(doc, `//div[contains(@class,"single-video-meta")][not(.//a)]`)
+			rows := queryAll(doc, `//div[contains(@class,"single-video-meta")][not(.//a)]`)
 			for _, row := range rows {
 				text := strings.TrimSpace(htmlquery.InnerText(row))
 				if i := strings.Index(text, ":"); i >= 0 {
@@ -431,7 +443,7 @@ func registerJavLibrary() {
 			if err != nil {
 				return "", err
 			}
-			items, _ := htmlquery.QueryAll(doc, `//div[@class="video"]`)
+			items := queryAll(doc, `//div[@class="video"]`)
 			if len(items) == 0 {
 				found := xfirst(doc, `//div[@id="video_id"]//td[@class="text"]/text()`)
 				canonical := xfirst(doc, `//link[@rel="canonical"]/@href`)

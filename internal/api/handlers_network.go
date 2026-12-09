@@ -2,10 +2,12 @@ package api
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"text/template"
@@ -25,9 +27,9 @@ type networkCheck struct {
 }
 
 func (s *Server) handleNetworkCheck(w http.ResponseWriter, r *http.Request) {
-	cfg, err := s.store.GetSettings()
+	cfg, err := s.store.GetSettings(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleNetworkCheck", err)
 		return
 	}
 	checks := []networkCheck{}
@@ -56,7 +58,9 @@ func (s *Server) handleNetworkCheck(w http.ResponseWriter, r *http.Request) {
 				getReq.Header.Set("User-Agent", req.Header.Get("User-Agent"))
 				getResp, getErr := client.Do(getReq)
 				if getErr == nil {
-					_ = getResp.Body.Close()
+					if closeErr := getResp.Body.Close(); closeErr != nil {
+						log.Printf("关闭探测响应失败: %v", closeErr)
+					}
 					add(networkCheck{Name: name, Type: typ, Target: target, OK: true,
 						Status: getResp.StatusCode, Latency: time.Since(start).Milliseconds()})
 					return
@@ -66,7 +70,9 @@ func (s *Server) handleNetworkCheck(w http.ResponseWriter, r *http.Request) {
 			add(networkCheck{Name: name, Type: typ, Target: target, Error: err.Error(), Latency: latency})
 			return
 		}
-		_ = resp.Body.Close()
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			log.Printf("关闭探测响应失败: %v", closeErr)
+		}
 		add(networkCheck{Name: name, Type: typ, Target: target, OK: true,
 			Status: resp.StatusCode, Latency: latency})
 	}
@@ -151,9 +157,5 @@ func renderSourceHost(raw string) (string, error) {
 }
 
 func sortChecks(checks []networkCheck) {
-	for i := 1; i < len(checks); i++ {
-		for j := i; j > 0 && checks[j].Name < checks[j-1].Name; j-- {
-			checks[j], checks[j-1] = checks[j-1], checks[j]
-		}
-	}
+	sort.Slice(checks, func(i, j int) bool { return checks[i].Name < checks[j].Name })
 }

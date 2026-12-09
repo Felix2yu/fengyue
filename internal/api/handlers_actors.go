@@ -10,12 +10,12 @@ import (
 func (s *Server) handleListActors(w http.ResponseWriter, r *http.Request) {
 	offset, limit := pageQuery(r)
 	q := r.URL.Query()
-	items, total, err := s.store.ListActors(store.ActorFilter{
+	items, total, err := s.store.ListActors(r.Context(), store.ActorFilter{
 		Search: q.Get("search"), Tag: q.Get("tag"),
 		Offset: offset, Limit: limit, Sort: q.Get("sort_by"), Order: q.Get("order"),
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListActors", err)
 		return
 	}
 	for i := range items {
@@ -30,14 +30,14 @@ func (s *Server) handleGetActor(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	a, err := s.store.GetActor(id)
+	a, err := s.store.GetActor(r.Context(), id)
 	if err != nil || a == nil {
 		writeError(w, http.StatusNotFound, "演员不存在")
 		return
 	}
-	works, total, err := s.store.ActorWorks(id, intQuery(r, "work_limit"))
+	works, total, err := s.store.ActorWorks(r.Context(), id, intQuery(r, "work_limit"))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleGetActor", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"item": a, "works": works, "work_total": total})
@@ -58,9 +58,9 @@ func (s *Server) handleCreateActor(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name 必填")
 		return
 	}
-	existing, err := s.store.FindActor(req.Name)
+	existing, err := s.store.FindActor(r.Context(), req.Name)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleCreateActor", err)
 		return
 	}
 	if existing != nil {
@@ -71,7 +71,7 @@ func (s *Server) handleCreateActor(w http.ResponseWriter, r *http.Request) {
 		Name: req.Name, Aliases: req.Aliases, PosterURL: req.PosterURL, Bio: req.Bio,
 		Raw: model.RawMap{}, FieldSources: model.StringMap{}, LockedFields: model.StringList{},
 	}
-	if err := s.store.UpsertActor(a, nil, nil); err != nil {
+	if err := s.store.UpsertActor(r.Context(), a, nil, nil); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -84,7 +84,7 @@ func (s *Server) handlePatchActor(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	a, err := s.store.GetActor(id)
+	a, err := s.store.GetActor(r.Context(), id)
 	if err != nil || a == nil {
 		writeError(w, http.StatusNotFound, "演员不存在")
 		return
@@ -94,7 +94,7 @@ func (s *Server) handlePatchActor(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.store.PatchActor(a, fields); err != nil {
+	if err := s.store.PatchActor(r.Context(), a, fields); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -107,8 +107,8 @@ func (s *Server) handleDeleteActor(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.store.DeleteActor(id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.DeleteActor(r.Context(), id); err != nil {
+		s.internalError(w, "handleDeleteActor", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -123,7 +123,7 @@ func (s *Server) handleMergeActors(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "target_id 与 source_id 必填")
 		return
 	}
-	if err := s.store.MergeActor(req.TargetID, req.SourceID); err != nil {
+	if err := s.store.MergeActor(r.Context(), req.TargetID, req.SourceID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -148,8 +148,8 @@ func (s *Server) handleActorTag(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "action 必须为 attach 或 detach")
 		return
 	}
-	if err := s.store.SetActorTag(id, req.Tag, req.Action == "attach"); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.SetActorTag(r.Context(), id, req.Tag, req.Action == "attach"); err != nil {
+		s.internalError(w, "handleActorTag", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -173,8 +173,8 @@ func (s *Server) handleActorAlias(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "action 必须为 attach 或 detach")
 		return
 	}
-	if err := s.store.SetActorAlias(id, req.Alias, req.Action == "attach"); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.SetActorAlias(r.Context(), id, req.Alias, req.Action == "attach"); err != nil {
+		s.internalError(w, "handleActorAlias", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -186,12 +186,12 @@ func (s *Server) handleScrapeActor(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	a, err := s.store.GetActor(id)
+	a, err := s.store.GetActor(r.Context(), id)
 	if err != nil || a == nil {
 		writeError(w, http.StatusNotFound, "演员不存在")
 		return
 	}
-	taskID, err := s.enqueue("actor_scrape", map[string]any{"actor_id": id}, 5)
+	taskID, err := s.enqueue(r.Context(), "actor_scrape", map[string]any{"actor_id": id}, 5)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -207,15 +207,18 @@ func (s *Server) handleBatchScrapeActors(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "ids 必填")
 		return
 	}
+	if batchTooLarge(w, len(req.IDs)) {
+		return
+	}
 	ids := []int64{}
 	missing := []int64{}
 	for _, id := range req.IDs {
-		a, err := s.store.GetActor(id)
+		a, err := s.store.GetActor(r.Context(), id)
 		if err != nil || a == nil {
 			missing = append(missing, id)
 			continue
 		}
-		taskID, err := s.enqueue("actor_scrape", map[string]any{"actor_id": id}, 5)
+		taskID, err := s.enqueue(r.Context(), "actor_scrape", map[string]any{"actor_id": id}, 5)
 		if err != nil {
 			missing = append(missing, id)
 			continue
@@ -225,10 +228,10 @@ func (s *Server) handleBatchScrapeActors(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_ids": ids, "missing": missing})
 }
 
-func (s *Server) handleListActorNames(w http.ResponseWriter, _ *http.Request) {
-	names, err := s.store.ListActorNames()
+func (s *Server) handleListActorNames(w http.ResponseWriter, r *http.Request) {
+	names, err := s.store.ListActorNames(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListActorNames", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": names})

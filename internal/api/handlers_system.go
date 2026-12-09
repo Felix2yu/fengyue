@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,13 +15,13 @@ import (
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "fengyue"})
 }
 
-func (s *Server) handleAgentGuide(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleAgentGuide(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte(`风月 API 接入说明
+	if _, err := w.Write([]byte(`风月 API 接入说明
 =====================
 所有 /api/* 端点需 Authorization: Bearer <token>（浏览器登录后使用 Cookie）。
 token 在容器首次启动时打印到 docker logs，也可从数据目录 token 文件读取。
@@ -45,12 +46,14 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   POST /api/network/check          来源与 CDP 连通性检测
 
 建档与刮削：
-  POST /api/metadata               {"number":"ABC-123"} 仅建档，番号需可识别
+  POST /api/metadata               {"number":"ABC-123"} 仅建档，番号需可识别；
+                                   重复返回 409（含已存在 id），新建返回 201
   POST /api/metadata/import        {"text":"ABC-123\nDEF-456","scrape":true}
                                    批量建档，逐行回执 invalid / existed
   POST /api/scrape                 {"number":"ABC-123"} 发起刮削
   POST /api/metadata/batch/scrape  {"ids":[1,2]} 批量重新刮削
   POST /api/metadata/batch         {"ids":[1],"action":"favorite|unfavorite|delete"}
+                                   批量接口 ids 单次最多 500 条
   POST /api/metadata/merge         {"target_id":1,"source_id":2,"rescrape":false}
   POST /api/metadata/{id}/adopt-source {"field":"title","site":"javdb"} 采用来源快照并锁定字段
   POST /api/actors                 {"name":"演员名"} 建档
@@ -72,25 +75,31 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   POST /api/tasks/batch            {"task_ids":[1],"action":"cancel|delete|retry"}
                                    cancel 只对排队中生效，delete 只对已结束生效
                                    回执 affected / skipped，skipped 即被规则挡下的条数
-写入类操作只经 REST；不要直接修改 SQLite。`))
+写入类操作只经 REST；不要直接修改 SQLite。`)); err != nil {
+		log.Printf("写接入说明失败: %v", err)
+	}
 }
 
 // handleStats 用一次查询供齐首页所需的计数，替代前端十余个分页请求。
-func (s *Server) handleStats(w http.ResponseWriter, _ *http.Request) {
-	cfg, err := s.store.GetSettings()
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.store.GetSettings(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleStats", err)
 		return
 	}
-	stats, err := s.store.GetStats(cfg.FeatureTags.Favorite)
+	stats, err := s.store.GetStats(r.Context(), cfg.FeatureTags.Favorite)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleStats", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, stats)
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.loginAllowed(r) {
+		writeError(w, http.StatusTooManyRequests, "尝试过于频繁，请稍后再试")
+		return
+	}
 	var req struct {
 		Token string `json:"token"`
 	}
@@ -99,6 +108,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.token != "" && req.Token != s.token {
+		s.loginGate.fail(clientIP(r))
 		writeError(w, http.StatusUnauthorized, "令牌错误")
 		return
 	}
@@ -109,23 +119,23 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleAuthStatus(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"auth_enabled": s.token != "", "image_token_enabled": s.imageToken != "",
 	})
 }
 
-func (s *Server) handleSystem(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": "0.1.0", "data_dir": s.cfg.DataDir, "database": s.store.DBPath,
 		"auth_enabled": s.token != "", "cdp_enabled": s.cfg.CDPURL != "",
 	})
 }
 
-func (s *Server) handleGetConfig(w http.ResponseWriter, _ *http.Request) {
-	cfg, err := s.store.GetSettings()
+func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.store.GetSettings(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleGetConfig", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, cfg)
@@ -137,11 +147,13 @@ func (s *Server) handlePatchConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	cfg, err := s.store.PatchSettings(patch)
+	cfg, err := s.store.PatchSettings(r.Context(), patch)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 热配置即时生效：通知 worker 监督者按新并发数增减 worker。
+	s.engine.NotifyConfigChanged()
 	writeJSON(w, http.StatusOK, cfg)
 }
 
@@ -187,9 +199,11 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 目录浏览确实访问了媒体盘，标记为活动；定时器据此决定是否值得检查变化。
-	if libs, err := s.store.LibrariesForPath(abs); err == nil {
+	if libs, err := s.store.LibrariesForPath(r.Context(), abs); err == nil {
 		for _, lib := range libs {
-			_ = s.store.MarkLibraryActivity(lib.ID)
+			if err := s.store.MarkLibraryActivity(r.Context(), lib.ID); err != nil {
+				log.Printf("标记媒体库 %d 活动失败: %v", lib.ID, err)
+			}
 		}
 	}
 	entries, err := os.ReadDir(abs)
@@ -197,7 +211,7 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		if os.IsNotExist(err) {
 			writeError(w, http.StatusNotFound, "目录不存在")
 		} else {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, "handleFiles", err)
 		}
 		return
 	}
@@ -229,7 +243,7 @@ func (s *Server) pathAllowed(abs string) bool {
 
 func (s *Server) handleResource(w http.ResponseWriter, r *http.Request) {
 	hash := r.PathValue("hash")
-	res, err := s.store.GetResourceByHash(hash)
+	res, err := s.store.GetResourceByHash(r.Context(), hash)
 	if err != nil || res == nil {
 		writeError(w, http.StatusNotFound, "资源不存在")
 		return
@@ -253,9 +267,9 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "缺少 url 参数")
 		return
 	}
-	res, err := s.store.GetResource(raw)
+	res, err := s.store.GetResource(r.Context(), raw)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleProxy", err)
 		return
 	}
 	if res == nil {
@@ -281,11 +295,11 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, filepath.Base(res.FilePath), time.Time{}, f)
 }
 
-func (s *Server) enqueue(taskType string, payload any, priority int) (int64, error) {
+func (s *Server) enqueue(ctx context.Context, taskType string, payload any, priority int) (int64, error) {
 	if _, ok := allowedTaskTypes[taskType]; !ok {
 		return 0, fmt.Errorf("未知任务类型: %s", taskType)
 	}
-	return s.engine.Enqueue(taskType, payload, priority, model.NoID())
+	return s.engine.Enqueue(ctx, taskType, payload, priority, model.NoID())
 }
 
 var allowedTaskTypes = map[string]bool{

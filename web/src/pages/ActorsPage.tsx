@@ -24,6 +24,8 @@ import {
   PageToolbar,
   SearchField,
   SectionTitle,
+  Loading,
+  ErrorState,
 } from '../components/ui';
 import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
@@ -65,19 +67,35 @@ export default function ActorsPage({ notify }: { notify: (text: string) => void 
   const [refresh, setRefresh] = useState(0);
   const confirm = useConfirm();
   const limit = 24;
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  const reload = () => setRefresh((v) => v + 1);
+  const reload = () => {
+    setLoading(true);
+    setRefresh((v) => v + 1);
+  };
 
   useEffect(() => {
+    let cancelled = false;
     const timer = setTimeout(() => {
       api<Page<Actor>>(`/api/actors${query({ search, tag, sort_by: sort, order, offset, limit })}`)
         .then((res) => {
+          if (cancelled) return;
           setItems(res.items);
           setTotal(res.total);
+          setLoadError('');
+          setLoading(false);
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (cancelled) return;
+          setLoadError(err.message);
+          setLoading(false);
+        });
     }, 160);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [search, tag, sort, order, offset, refresh, notify]);
 
   useEffect(() => {
@@ -236,12 +254,14 @@ export default function ActorsPage({ notify }: { notify: (text: string) => void 
         />
         <input
           value={tag}
+          aria-label="用户标签"
           onChange={(e) => setParam({ tag: e.target.value })}
           placeholder="用户标签"
           className="w-full sm:w-28"
         />
         <select
           value={`${sort}:${order}`}
+          aria-label="排序方式"
           onChange={(e) => {
             const [nextSort, nextOrder] = e.target.value.split(':');
             setParams({ sort: nextSort, order: nextOrder });
@@ -281,7 +301,11 @@ export default function ActorsPage({ notify }: { notify: (text: string) => void 
       </PageToolbar>
 
       <div className="panel min-h-0 flex-1 overflow-y-auto p-4">
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <Loading />
+        ) : loadError ? (
+          <ErrorState text={loadError} onRetry={reload} />
+        ) : items.length === 0 ? (
           <Empty text="还没有演员；扫描影片后会自动登记" icon={<UserRound size={20} />} />
         ) : grid ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
@@ -339,8 +363,15 @@ export default function ActorsPage({ notify }: { notify: (text: string) => void 
                 {items.map((actor) => (
                   <tr
                     key={actor.id}
+                    tabIndex={0}
+                    aria-label={`查看演员 ${actor.name} 详情`}
                     className="cursor-pointer"
                     onClick={() => setParams({ id: actor.id })}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' && e.key !== ' ') return;
+                      e.preventDefault();
+                      setParams({ id: actor.id });
+                    }}
                   >
                     <td className="text-[12px] text-ink">{actor.name}</td>
                     <td className="max-w-xs truncate text-[11px] text-ink-mute">
@@ -442,6 +473,7 @@ export default function ActorsPage({ notify }: { notify: (text: string) => void 
                       void setAliasAction(newAlias.trim(), 'attach');
                   }}
                   placeholder="+ 别名"
+                  aria-label="新别名"
                   className="w-20"
                 />
               </div>
@@ -463,6 +495,7 @@ export default function ActorsPage({ notify }: { notify: (text: string) => void 
                       void setTagAction(newTag.trim(), 'attach');
                   }}
                   placeholder="+ 新标签"
+                  aria-label="新标签"
                   className="w-24"
                 />
               </div>

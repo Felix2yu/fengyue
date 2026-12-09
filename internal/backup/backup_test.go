@@ -2,6 +2,7 @@ package backup
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ import (
 func TestBackupSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
-	st, err := store.Open(dataDir)
+	st, err := store.Open(context.Background(), dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +24,7 @@ func TestBackupSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := Run(filepath.Join(dataDir, "fengyue.db"), &out); err != nil {
+	if err := Run(context.Background(), filepath.Join(dataDir, "fengyue.db"), &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(out.String(), "SQLite format 3\x00") {

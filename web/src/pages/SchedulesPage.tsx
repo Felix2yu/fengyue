@@ -10,6 +10,8 @@ import {
   Modal,
   PageToolbar,
   SectionTitle,
+  Loading,
+  ErrorState,
 } from '../components/ui';
 import { useConfirm } from '../confirm';
 
@@ -45,11 +47,26 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
   });
   const [refresh, setRefresh] = useState(0);
   const confirm = useConfirm();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     api<{ items: Schedule[] }>('/api/schedules')
-      .then((res) => setItems(res.items))
-      .catch((err: Error) => notify(err.message));
+      .then((res) => {
+        if (cancelled) return;
+        setItems(res.items);
+        setLoadError('');
+        setLoading(false);
+      })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setLoadError(err.message);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [refresh, notify]);
 
   const save = async () => {
@@ -113,7 +130,21 @@ export default function SchedulesPage({ notify }: { notify: (text: string) => vo
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <div className="panel">
+            <Loading />
+          </div>
+        ) : loadError ? (
+          <div className="panel">
+            <ErrorState
+              text={loadError}
+              onRetry={() => {
+                setLoading(true);
+                setRefresh((v) => v + 1);
+              }}
+            />
+          </div>
+        ) : items.length === 0 ? (
           <div className="panel">
             <Empty
               text="还没有计划任务，可以定时扫描媒体库或拉取订阅"

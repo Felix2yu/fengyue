@@ -27,7 +27,18 @@ type Engine struct {
 	feeds     *feed.Service
 	paused    atomic.Bool
 	stop      chan struct{}
-	wg        sync.WaitGroup
+	// ctx 是引擎级取消源：Stop 时取消在跑任务，
+	// 不让一个 30 分钟超时的长任务把优雅退出拖死。
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	// worker 池由 superviseWorkers 按热配置动态增减；
+	// wake 是配置变更的即时唤醒信号（带缓冲 1，非阻塞发送）。
+	wake       chan struct{}
+	workersMu  sync.Mutex
+	workers    map[int64]chan struct{}
+	nextWorker int64
 }
 
 func New(cfg config.Config, st *store.Store) *Engine {
@@ -40,6 +51,7 @@ func New(cfg config.Config, st *store.Store) *Engine {
 			log.Printf("外部浏览器渲染已启用: %s", cfg.CDPURL)
 		}
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Engine{
 		store:     st,
 		scraper:   scraper,
@@ -47,6 +59,10 @@ func New(cfg config.Config, st *store.Store) *Engine {
 		organizer: organize.New(st, res, cfg.SafeDirs...),
 		feeds:     feed.New(st),
 		stop:      make(chan struct{}),
+		ctx:       ctx,
+		cancel:    cancel,
+		wake:      make(chan struct{}, 1),
+		workers:   map[int64]chan struct{}{},
 	}
 }
 
@@ -55,59 +71,124 @@ const MaxAttempts = 3
 
 // Start 启动 N 个 worker；N 与轮询间隔都由热配置决定。
 func (e *Engine) Start() {
-	recovered, failed, err := e.store.RecoverInterruptedTasks(MaxAttempts)
+	ctx, cancel := context.WithTimeout(e.ctx, time.Minute)
+	defer cancel()
+	recovered, failed, err := e.store.RecoverInterruptedTasks(ctx, MaxAttempts)
 	if err != nil {
 		log.Printf("回收中断任务失败: %v", err)
 	} else if recovered > 0 || failed > 0 {
 		log.Printf("回收中断任务：重新排队 %d 条，判定失败 %d 条", recovered, failed)
 	}
-	cfg, err := e.store.GetSettings()
-	if err != nil {
-		cfg = config.DefaultSettings()
-	}
-	for i := 0; i < cfg.Worker.Concurrency; i++ {
-		e.wg.Add(1)
-		go func() {
-			defer e.wg.Done()
-			e.loop()
-		}()
-	}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.superviseWorkers()
+	}()
 }
 
 func (e *Engine) Stop() {
 	close(e.stop)
+	e.cancel()
 	e.wg.Wait()
 }
 
 func (e *Engine) SetPaused(paused bool) { e.paused.Store(paused) }
 func (e *Engine) IsPaused() bool        { return e.paused.Load() }
 
-func (e *Engine) loop() {
+// NotifyConfigChanged 通知 worker 监督者立即按新配置对账（非阻塞）。
+// PATCH /api/config 成功后调用，实现 Worker.Concurrency 热生效。
+func (e *Engine) NotifyConfigChanged() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+// superviseWorkers 维持 worker 数与热配置一致：配置变更立即增减，
+// 平时每 3 秒兜底对账一次（防信号丢失）。
+func (e *Engine) superviseWorkers() {
+	e.applyWorkers()
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-e.stop:
 			return
+		case <-e.wake:
+		case <-ticker.C:
+		}
+		e.applyWorkers()
+	}
+}
+
+// applyWorkers 按当前热配置把 worker 数调整到目标值。
+// 缩容只发停止信号：worker 手头任务跑完即退出，不打断执行中的任务。
+func (e *Engine) applyWorkers() {
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	target := 2
+	if settings, err := e.store.GetSettings(ctx); err == nil {
+		target = settings.Worker.Concurrency
+	}
+	if target > config.MaxWorkerConcurrency {
+		target = config.MaxWorkerConcurrency
+	}
+	if target < 1 {
+		target = 1
+	}
+	e.workersMu.Lock()
+	defer e.workersMu.Unlock()
+	for len(e.workers) < target {
+		e.nextWorker++
+		id := e.nextWorker
+		stopCh := make(chan struct{})
+		e.workers[id] = stopCh
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			e.worker(stopCh)
+		}()
+	}
+	for len(e.workers) > target {
+		for id, stopCh := range e.workers {
+			close(stopCh)
+			delete(e.workers, id)
+			break
+		}
+	}
+}
+
+// worker 单个任务循环；stopCh 用于缩容时单独退出。
+func (e *Engine) worker(stopCh chan struct{}) {
+	for {
+		select {
+		case <-e.stop:
+			return
+		case <-stopCh:
+			return
 		default:
 		}
 		if e.paused.Load() {
-			time.Sleep(300 * time.Millisecond)
+			if !e.sleepOrStop(stopCh, 300*time.Millisecond) {
+				return
+			}
 			continue
 		}
-		t, err := e.store.ClaimTask()
+		t, err := e.store.ClaimTask(e.ctx)
 		if err != nil {
-			time.Sleep(time.Second)
+			log.Printf("认领任务失败: %v", err)
+			if !e.sleepOrStop(stopCh, time.Second) {
+				return
+			}
 			continue
 		}
 		if t == nil {
-			settings, err := e.store.GetSettings()
 			wait := 300 * time.Millisecond
-			if err == nil {
+			if settings, err := e.store.GetSettings(e.ctx); err == nil {
 				wait = time.Duration(settings.Worker.PollMS) * time.Millisecond
 			}
-			select {
-			case <-e.stop:
+			if !e.sleepOrStop(stopCh, wait) {
 				return
-			case <-time.After(wait):
 			}
 			continue
 		}
@@ -115,28 +196,40 @@ func (e *Engine) loop() {
 	}
 }
 
+// sleepOrStop 等待 d；期间收到引擎停止或缩容信号立即返回 false。
+func (e *Engine) sleepOrStop(stopCh chan struct{}, d time.Duration) bool {
+	select {
+	case <-e.stop:
+		return false
+	case <-stopCh:
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
 func (e *Engine) run(t *model.Task) {
-	e.store.AppendAppLog("info", "worker", fmt.Sprintf("任务 #%d %s 开始", t.ID, t.Type), t.ID)
+	ctx, cancel := context.WithTimeout(e.ctx, 30*time.Minute)
+	defer cancel()
+	e.store.AppendAppLog(ctx, "info", "worker", fmt.Sprintf("任务 #%d %s 开始", t.ID, t.Type), t.ID)
 	log := func(text string) {
-		if err := e.store.AppendTaskLog(t.ID, "info", text); err != nil {
+		if err := e.store.AppendTaskLog(ctx, t.ID, "info", text); err != nil {
 			fmt.Printf("写任务日志失败: %v\n", err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
 	result, err := e.handle(ctx, t, log)
 	if err != nil {
 		log("失败: " + err.Error())
-		e.store.AppendAppLog("error", "worker", fmt.Sprintf("任务 #%d 失败: %s", t.ID, err.Error()), t.ID)
-		if finishErr := e.store.FinishTask(t.ID, "failed", result, err.Error()); finishErr != nil {
+		e.store.AppendAppLog(ctx, "error", "worker", fmt.Sprintf("任务 #%d 失败: %s", t.ID, err.Error()), t.ID)
+		if finishErr := e.store.FinishTask(ctx, t.ID, "failed", result, err.Error()); finishErr != nil {
 			fmt.Printf("写任务终态失败: %v\n", finishErr)
 		}
 		return
 	}
-	if finishErr := e.store.FinishTask(t.ID, "success", result, ""); finishErr != nil {
+	if finishErr := e.store.FinishTask(ctx, t.ID, "success", result, ""); finishErr != nil {
 		fmt.Printf("写任务终态失败: %v\n", finishErr)
 	} else {
-		e.store.AppendAppLog("info", "worker", fmt.Sprintf("任务 #%d 完成", t.ID), t.ID)
+		e.store.AppendAppLog(ctx, "info", "worker", fmt.Sprintf("任务 #%d 完成", t.ID), t.ID)
 	}
 }
 
@@ -160,8 +253,8 @@ func (e *Engine) handle(ctx context.Context, t *model.Task, log func(string)) (m
 }
 
 // Enqueue 入队任务。
-func (e *Engine) Enqueue(taskType string, payload any, priority int, parent model.OptID) (int64, error) {
-	return e.store.EnqueueTask(taskType, payload, priority, parent, "pending")
+func (e *Engine) Enqueue(ctx context.Context, taskType string, payload any, priority int, parent model.OptID) (int64, error) {
+	return e.store.EnqueueTask(ctx, taskType, payload, priority, parent, "pending")
 }
 
 func stringField(p model.JSONMap, key string) string {
@@ -184,7 +277,9 @@ func intField(p model.JSONMap, key string) int64 {
 		return v
 	case string:
 		var n int64
-		_, _ = fmt.Sscanf(v, "%d", &n)
+		if _, err := fmt.Sscanf(v, "%d", &n); err != nil {
+			return 0
+		}
 		return n
 	default:
 		return 0

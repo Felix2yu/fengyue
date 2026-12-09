@@ -1,5 +1,7 @@
 package store
 
+import "context"
+
 // Stats 是一次请求内可取的全局计数，避免前端为首页打十余个分页接口。
 type Stats struct {
 	Metadata  int `json:"metadata"`
@@ -14,9 +16,9 @@ type Stats struct {
 }
 
 // GetStats 用一条 SQL 取齐首页与侧栏需要的计数。
-func (s *Store) GetStats(favoriteTag string) (Stats, error) {
+func (s *Store) GetStats(ctx context.Context, favoriteTag string) (Stats, error) {
 	var st Stats
-	err := s.DB.QueryRow(`SELECT
+	err := s.DB.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM metadata),
 		(SELECT count(*) FROM media_files),
 		(SELECT count(*) FROM libraries),

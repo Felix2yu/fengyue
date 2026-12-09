@@ -83,7 +83,8 @@ html[data-theme='light'] {
   --color-line-strong: #c5bca9;
   --color-ink: #2b2822;
   --color-ink-soft: #5c564b;
-  --color-ink-mute: #847c6e;
+  /* 4.59:1 on canvas / 5.01:1 on surface，满足正文 AA（旧值 3.6 不达标） */
+  --color-ink-mute: #726b5e;
   --color-accent: #9a6c3f;
   --color-accent-soft: #855a31;
   --color-accent-ink: #6e4a28;
@@ -124,7 +125,7 @@ html[data-theme='light'] {
   --input-bg-focus: #fffdf8;
   --input-border: #d8d0c0;
   --input-border-hover: #bfb5a3;
-  --placeholder: #8a8274;
+  --placeholder: #6f675a; /* ≥4.8:1，旧值 3.3 不达标 */
   --poster-shade: rgb(30 26 20 / 72%);
   --poster-number: #f1dfc1;
   --table-head: #f5f1e8;

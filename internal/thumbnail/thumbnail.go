@@ -12,6 +12,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,6 +27,8 @@ import (
 const (
 	maxWidth  = 320
 	maxHeight = 480
+	// maxSourceBytes 限制参与解码的源图大小，避免超大文件把内存打爆。
+	maxSourceBytes = 32 << 20
 )
 
 type Service struct {
@@ -39,8 +42,12 @@ func New(st *store.Store, dataDir string) *Service {
 
 // SourceKey 只取-stable 的封面来源：远程 URL、关联文件路径与条目更新时间。
 // 不能用 media_files.updated_at：每次扫描都会刷新它，会让缓存无谓失效。
-func (s *Service) SourceKey(m *model.Metadata) string {
-	files, _, _ := s.store.ListMediaFiles(store.MediaFilter{MetadataID: m.ID, Limit: 200})
+func (s *Service) SourceKey(ctx context.Context, m *model.Metadata) string {
+	files, _, err := s.store.ListMediaFiles(ctx, store.MediaFilter{MetadataID: m.ID, Limit: 200})
+	if err != nil {
+		// 查不到关联文件时按空集合参与指纹：缓存会失效重建，但不能静默吞错。
+		log.Printf("读取条目 %d 的关联文件失败: %v", m.ID, err)
+	}
 	paths := make([]string, 0, len(files))
 	for _, f := range files {
 		paths = append(paths, f.Path)
@@ -55,8 +62,8 @@ func (s *Service) SourceKey(m *model.Metadata) string {
 // Ensure 在缓存有效时直接返回；否则把第一个成功解码的源图压成 WebP 落盘。
 // sourcePaths 由调用方按优先级给出，且必须已经通过安全目录校验。
 func (s *Service) Ensure(ctx context.Context, m *model.Metadata, sourcePaths []string) (*store.Thumbnail, error) {
-	key := s.SourceKey(m)
-	if cached, err := s.store.GetThumbnail(m.ID); err != nil {
+	key := s.SourceKey(ctx, m)
+	if cached, err := s.store.GetThumbnail(ctx, m.ID); err != nil {
 		return nil, err
 	} else if cached != nil && cached.SourceKey == key {
 		if _, err := os.Stat(s.path(cached.FilePath)); err == nil {
@@ -73,6 +80,10 @@ func (s *Service) Ensure(ctx context.Context, m *model.Metadata, sourcePaths []s
 			return nil, ctx.Err()
 		default:
 		}
+		// 先按大小过滤：封面图不会这么大，超限视为坏图/炸弹图直接跳过。
+		if info, err := os.Stat(path); err != nil || info.Size() > maxSourceBytes {
+			continue
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -81,7 +92,7 @@ func (s *Service) Ensure(ctx context.Context, m *model.Metadata, sourcePaths []s
 		if err != nil {
 			continue
 		}
-		thumb, err := s.save(m.ID, key, resize(img))
+		thumb, err := s.save(ctx, m.ID, key, resize(img))
 		if err != nil {
 			return nil, err
 		}
@@ -91,7 +102,7 @@ func (s *Service) Ensure(ctx context.Context, m *model.Metadata, sourcePaths []s
 }
 
 func (s *Service) Refresh(ctx context.Context, m *model.Metadata, sourcePaths []string) (*store.Thumbnail, error) {
-	if err := s.store.DeleteThumbnail(m.ID); err != nil {
+	if err := s.store.DeleteThumbnail(ctx, m.ID); err != nil {
 		return nil, err
 	}
 	return s.Ensure(ctx, m, sourcePaths)
@@ -101,7 +112,7 @@ func (s *Service) path(name string) string {
 	return filepath.Join(s.dataDir, "thumbs", name)
 }
 
-func (s *Service) save(metadataID int64, key string, img image.Image) (*store.Thumbnail, error) {
+func (s *Service) save(ctx context.Context, metadataID int64, key string, img image.Image) (*store.Thumbnail, error) {
 	dir := filepath.Join(s.dataDir, "thumbs")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -127,7 +138,7 @@ func (s *Service) save(metadataID int64, key string, img image.Image) (*store.Th
 		MetadataID: metadataID, SourceKey: key, FilePath: name,
 		MimeType: "image/webp", Width: bounds.Dx(), Height: bounds.Dy(),
 	}
-	if err := s.store.SaveThumbnail(th); err != nil {
+	if err := s.store.SaveThumbnail(ctx, th); err != nil {
 		return nil, err
 	}
 	return th, nil

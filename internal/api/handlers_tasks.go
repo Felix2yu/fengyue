@@ -16,17 +16,17 @@ type taskListResponse struct {
 
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	offset, limit := pageQuery(r)
-	items, total, err := s.store.ListTasks(store.TaskFilter{
+	items, total, err := s.store.ListTasks(r.Context(), store.TaskFilter{
 		Status: r.URL.Query().Get("status"), Type: r.URL.Query().Get("type"),
 		Offset: offset, Limit: limit,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListTasks", err)
 		return
 	}
-	counts, err := s.store.TaskStatusCounts()
+	counts, err := s.store.TaskStatusCounts(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListTasks", err)
 		return
 	}
 	// 列表下发 payload（参数是定位任务的唯一线索，字段都很小）；result 只在详情里给，
@@ -46,7 +46,7 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, err := s.store.GetTask(id)
+	t, err := s.store.GetTask(r.Context(), id)
 	if err != nil || t == nil {
 		writeError(w, http.StatusNotFound, "任务不存在")
 		return
@@ -60,9 +60,9 @@ func (s *Server) handleTaskLogs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	logs, err := s.store.ListTaskLogs(id, intQuery(r, "limit"))
+	logs, err := s.store.ListTaskLogs(r.Context(), id, intQuery(r, "limit"))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleTaskLogs", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": logs})
@@ -77,18 +77,24 @@ func (s *Server) handleTaskBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if batchTooLarge(w, len(req.TaskIDs)) {
+		return
+	}
 	var affected int
 	var newIDs []int64
 	var err error
+	failed := []map[string]any{}
 	switch req.Action {
 	case "cancel":
-		affected, err = s.store.CancelTasks(req.TaskIDs)
+		affected, err = s.store.CancelTasks(r.Context(), req.TaskIDs)
 	case "delete":
-		affected, err = s.store.DeleteTasks(req.TaskIDs)
+		affected, err = s.store.DeleteTasks(r.Context(), req.TaskIDs)
 	case "retry":
 		for _, id := range req.TaskIDs {
-			newID, e := s.store.RetryTask(id)
+			newID, e := s.store.RetryTask(r.Context(), id)
 			if e != nil {
+				// 不静默：跳过的任务逐条带上原因，否则调用方只看到数字对不上。
+				failed = append(failed, map[string]any{"id": id, "reason": e.Error()})
 				continue
 			}
 			newIDs = append(newIDs, newID)
@@ -99,14 +105,20 @@ func (s *Server) handleTaskBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleTaskBatch", err)
 		return
 	}
 	// skipped 让前端能说清「为什么只处理了一部分」：只有排队中的任务可取消，
 	// 只有已结束的任务可删除。
 	writeJSON(w, http.StatusOK, map[string]any{
 		"affected": affected, "skipped": len(req.TaskIDs) - affected, "task_ids": newIDs,
+		"failed": failed,
 	})
+}
+
+// handleWorkerStatus 只读当前 worker 状态；读状态用 GET，POST 仅负责变更。
+func (s *Server) handleWorkerStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"paused": s.engine.IsPaused()})
 }
 
 func (s *Server) handleWorkerControl(w http.ResponseWriter, r *http.Request) {

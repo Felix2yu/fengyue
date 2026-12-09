@@ -22,6 +22,8 @@ import {
   Modal,
   PageToolbar,
   SectionTitle,
+  Loading,
+  ErrorState,
 } from '../components/ui';
 import { useConfirm } from '../confirm';
 import { templateSlots } from '../templates';
@@ -78,14 +80,33 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
   const [entries, setEntries] = useState<{ name: string; path: string; is_dir: boolean }[]>([]);
   const [refresh, setRefresh] = useState(0);
   const confirm = useConfirm();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     api<{ items: Library[] }>('/api/libraries')
-      .then((res) => setLibs(res.items))
-      .catch((err: Error) => notify(err.message));
+      .then((res) => {
+        if (cancelled) return;
+        setLibs(res.items);
+        setLoadError('');
+        setLoading(false);
+      })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setLoadError(err.message);
+        setLoading(false);
+      });
     api<Settings>('/api/config')
-      .then(setSettings)
-      .catch((err: Error) => notify(err.message));
+      .then((res) => {
+        if (!cancelled) setSettings(res);
+      })
+      .catch((err: Error) => {
+        if (!cancelled) notify(err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [refresh, notify]);
 
   const defaults = settings?.default_templates ?? {};
@@ -186,7 +207,21 @@ export default function LibrariesPage({ notify }: { notify: (text: string) => vo
       </PageToolbar>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {libs.length === 0 ? (
+        {loading && libs.length === 0 ? (
+          <div className="panel">
+            <Loading />
+          </div>
+        ) : loadError ? (
+          <div className="panel">
+            <ErrorState
+              text={loadError}
+              onRetry={() => {
+                setLoading(true);
+                setRefresh((v) => v + 1);
+              }}
+            />
+          </div>
+        ) : libs.length === 0 ? (
           <div className="panel">
             <Empty
               text="还没有媒体库。新建一个库并扫描，即可把视频登记进片库。"

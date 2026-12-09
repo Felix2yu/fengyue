@@ -48,7 +48,9 @@ func main() {
 		}
 	}
 	if args := fs.Args(); len(args) > 0 && args[0] == "backup" {
-		if err := backup.Run(filepath.Join(cfg.DataDir, "fengyue.db"), os.Stdout); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		if err := backup.Run(ctx, filepath.Join(cfg.DataDir, "fengyue.db"), os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "备份失败:", err)
 			os.Exit(1)
 		}
@@ -58,17 +60,16 @@ func main() {
 }
 
 func run(cfg config.Config) {
-	st, err := store.Open(cfg.DataDir)
+	openCtx, openCancel := context.WithTimeout(context.Background(), time.Minute)
+	defer openCancel()
+	st, err := store.Open(openCtx, cfg.DataDir)
 	if err != nil {
 		log.Fatalf("初始化数据库失败: %v", err)
 	}
-	defer st.Close()
 	engine := task.New(cfg, st)
 	engine.Start()
-	defer engine.Stop()
 	sched := scheduler.New(st, engine)
 	sched.Start()
-	defer sched.Stop()
 
 	server, err := api.New(cfg, st, engine)
 	if err != nil {
@@ -96,6 +97,13 @@ func run(cfg config.Config) {
 	defer cancel()
 	if err := httpServer.Shutdown(ctx); err != nil {
 		log.Printf("优雅退出失败: %v", err)
+	}
+	// 按依赖顺序收尾：先停调度器（不再入队）、再停引擎（取消在跑任务并等待退出）、
+	// 最后关数据库。旧实现用 defer 逆序执行，且「已停止」日志打在收尾之前。
+	sched.Stop()
+	engine.Stop()
+	if err := st.Close(); err != nil {
+		log.Printf("关闭数据库失败: %v", err)
 	}
 	log.Println("已停止")
 }

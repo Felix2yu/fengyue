@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { CircleCheck, CircleX, Network, RefreshCw, Timer } from 'lucide-react';
 import { api, shortTime } from '../api';
-import { Badge, Button, Empty, PageToolbar, SectionTitle } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Empty,
+  PageToolbar,
+  SectionTitle,
+  Loading,
+  ErrorState,
+} from '../components/ui';
 
 interface NetworkCheck {
   name: string;
@@ -17,9 +25,11 @@ export default function NetworkPage({ notify }: { notify: (text: string) => void
   const [items, setItems] = useState<NetworkCheck[]>([]);
   const [checkedAt, setCheckedAt] = useState('');
   const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
 
   const run = async () => {
     setRunning(true);
+    setError('');
     try {
       const res = await api<{ items: NetworkCheck[]; checked_at: string }>('/api/network/check', {
         method: 'POST',
@@ -34,7 +44,7 @@ export default function NetworkPage({ notify }: { notify: (text: string) => void
           : `检测完成，${res.items?.length ?? 0} 项全部通过`,
       );
     } catch (err) {
-      notify((err as Error).message);
+      setError((err as Error).message);
     } finally {
       setRunning(false);
     }
@@ -60,7 +70,15 @@ export default function NetworkPage({ notify }: { notify: (text: string) => void
         </div>
       </PageToolbar>
 
-      {items.length === 0 ? (
+      {running && items.length === 0 ? (
+        <div className="panel">
+          <Loading text="正在检测各来源连通性…" />
+        </div>
+      ) : error ? (
+        <div className="panel">
+          <ErrorState text={error} onRetry={() => void run()} />
+        </div>
+      ) : items.length === 0 ? (
         <div className="panel">
           <Empty text="点击「开始检测」检查各来源的连通性" icon={<Network size={20} />} />
         </div>

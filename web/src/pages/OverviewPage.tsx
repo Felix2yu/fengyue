@@ -77,6 +77,7 @@ export default function OverviewPage({
   const [scrapeNumber, setScrapeNumber] = useState('');
   const [scraping, setScraping] = useState(false);
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
+  const [loadError, setLoadError] = useState('');
 
   const load = useCallback(async () => {
     const results = await Promise.allSettled([
@@ -108,6 +109,10 @@ export default function OverviewPage({
     if (meta) setRecent(meta.items);
     if (taskPage) setTasks(taskPage.items);
     if (sys) setSystem(sys);
+    // 部分请求失败时如实提示（数据保持部分展示），不再静默吞掉 rejection。
+    setLoadError(
+      results.some((r) => r.status === 'rejected') ? '部分数据加载失败，请稍后重试' : '',
+    );
     setLoading(false);
     setSyncedAt(new Date());
   }, []);
@@ -252,6 +257,11 @@ export default function OverviewPage({
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto pr-0.5 pb-2">
+      {loadError && (
+        <div role="alert" className="panel px-4 py-2.5 text-[12px] text-rose-ink">
+          {loadError}
+        </div>
+      )}
       <section className="hero-panel">
         <div>
           <div className="hero-panel__eyebrow">影片元数据中心</div>
@@ -266,6 +276,7 @@ export default function OverviewPage({
             <Search size={16} className="scrape-field__icon" />
             <input
               id="scrape-input"
+              aria-label="要刮削的番号"
               value={scrapeNumber}
               onChange={(e) => setScrapeNumber(e.target.value)}
               onKeyDown={(e) => {

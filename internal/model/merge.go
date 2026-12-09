@@ -48,7 +48,12 @@ func (m *Metadata) ApplyFields(fields map[string]any, sources StringMap, manual 
 	changed := make([]string, 0, len(fields))
 	for _, field := range EditableFields {
 		value, exists := fields[field]
-		if !exists || Empty(value) {
+		if !exists {
+			continue
+		}
+		// 自动聚合不写空值（没抓到 ≠ 清空）；manual 编辑必须允许显式清空，
+		// 否则用户把输入框清掉保存会静默无效、原值原样回来。
+		if !manual && Empty(value) {
 			continue
 		}
 		if !manual && m.IsLocked(field) {

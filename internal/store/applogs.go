@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"log"
 	"strings"
 )
 
@@ -17,16 +19,20 @@ type AppLogEntry struct {
 const appLogLimit = 5000
 
 // AppendAppLog 写一条应用日志并裁剪到最近 5000 条。
-func (s *Store) AppendAppLog(level, source, message string, taskID int64) {
+func (s *Store) AppendAppLog(ctx context.Context, level, source, message string, taskID int64) {
 	if len(message) > 4000 {
 		message = message[:4000] + "…"
 	}
-	if _, err := s.DB.Exec(`INSERT INTO app_logs(level,source,message,task_id,at) VALUES(?,?,?,?,?)`,
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO app_logs(level,source,message,task_id,at) VALUES(?,?,?,?,?)`,
 		level, source, message, taskID, now()); err != nil {
+		log.Printf("写应用日志失败: %v", err)
 		return
 	}
-	_, _ = s.DB.Exec(`DELETE FROM app_logs WHERE id <= (
-		SELECT id FROM app_logs ORDER BY id DESC LIMIT 1 OFFSET ?)`, appLogLimit)
+	// 滚动清理，保证 app_logs 不会随请求量无限增长。
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM app_logs WHERE id <= (
+		SELECT id FROM app_logs ORDER BY id DESC LIMIT 1 OFFSET ?)`, appLogLimit); err != nil {
+		log.Printf("清理应用日志失败: %v", err)
+	}
 }
 
 type AppLogFilter struct {
@@ -36,7 +42,7 @@ type AppLogFilter struct {
 	Limit  int
 }
 
-func (s *Store) ListAppLogs(f AppLogFilter) ([]AppLogEntry, int, error) {
+func (s *Store) ListAppLogs(ctx context.Context, f AppLogFilter) ([]AppLogEntry, int, error) {
 	where := []string{"1=1"}
 	args := []any{}
 	if f.Level != "" {
@@ -50,7 +56,7 @@ func (s *Store) ListAppLogs(f AppLogFilter) ([]AppLogEntry, int, error) {
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM app_logs WHERE `+cond, args...).Scan(&total); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM app_logs WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	limit, offset := f.Limit, f.Offset
@@ -60,7 +66,7 @@ func (s *Store) ListAppLogs(f AppLogFilter) ([]AppLogEntry, int, error) {
 	if limit > 500 {
 		limit = 500
 	}
-	rows, err := s.DB.Query(`SELECT id,level,source,message,task_id,at FROM app_logs WHERE `+cond+
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,level,source,message,task_id,at FROM app_logs WHERE `+cond+
 		` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -77,7 +83,7 @@ func (s *Store) ListAppLogs(f AppLogFilter) ([]AppLogEntry, int, error) {
 	return out, total, rows.Err()
 }
 
-func (s *Store) ClearAppLogs() error {
-	_, err := s.DB.Exec(`DELETE FROM app_logs`)
+func (s *Store) ClearAppLogs(ctx context.Context) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM app_logs`)
 	return err
 }

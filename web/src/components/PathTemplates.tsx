@@ -99,6 +99,7 @@ export function PathTemplates({
               </div>
             </div>
             <input
+              aria-label={`路径模板 ${slot.key}`}
               ref={(node) => {
                 refs.current[slot.key] = node;
               }}

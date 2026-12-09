@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Boxes, Search } from 'lucide-react';
 import { api } from '../api';
-import { Badge, Button, Empty, PageToolbar, SectionTitle } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Empty,
+  PageToolbar,
+  SectionTitle,
+  Loading,
+  ErrorState,
+} from '../components/ui';
 import type { Tab } from '../nav';
 
 interface CategoryCount {
@@ -30,12 +38,28 @@ export default function CategoriesPage({
   const [groups, setGroups] = useState<Groups>({});
   const [active, setActive] = useState('studio');
   const [search, setSearch] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     api<{ groups: Groups }>('/api/categories')
-      .then((res) => setGroups(res.groups ?? {}))
-      .catch((err: Error) => notify(err.message));
-  }, [notify]);
+      .then((res) => {
+        if (cancelled) return;
+        setGroups(res.groups ?? {});
+        setLoadError('');
+        setLoading(false);
+      })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setLoadError(err.message);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refresh, notify]);
 
   const current = tabs.find((tab) => tab.key === active) ?? tabs[0];
   const items = (groups[active] ?? []).filter((item) =>
@@ -53,6 +77,7 @@ export default function CategoriesPage({
           <Search size={13} className="shrink-0 text-ink-mute" />
           <input
             value={search}
+            aria-label="筛选当前分类"
             onChange={(e) => setSearch(e.target.value)}
             placeholder="筛选当前分类…"
             className="w-full"
@@ -80,7 +105,17 @@ export default function CategoriesPage({
       </div>
 
       <div className="panel min-h-0 flex-1 overflow-y-auto p-4">
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <Loading />
+        ) : loadError ? (
+          <ErrorState
+            text={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setRefresh((v) => v + 1);
+            }}
+          />
+        ) : items.length === 0 ? (
           <Empty text="这一分类还没有条目" icon={<Boxes size={20} />} />
         ) : (
           <>

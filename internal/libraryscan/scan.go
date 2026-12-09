@@ -4,6 +4,7 @@
 package libraryscan
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -59,8 +60,8 @@ func Signature(root string, exts map[string]bool) (string, error) {
 
 // Due 判断某个库是否「有活动且目录变化」。无活动标记时直接返回 false，
 // 不访问文件系统；有标记但目录未变时只更新检查时刻。
-func Due(st *store.Store, lib model.Library, exts map[string]bool) (bool, error) {
-	state, err := st.GetLibraryScanState(lib.ID)
+func Due(ctx context.Context, st *store.Store, lib model.Library, exts map[string]bool) (bool, error) {
+	state, err := st.GetLibraryScanState(ctx, lib.ID)
 	if err != nil {
 		return false, err
 	}
@@ -80,7 +81,7 @@ func Due(st *store.Store, lib model.Library, exts map[string]bool) (bool, error)
 		return false, err
 	}
 	if signature == state.Signature {
-		return false, st.MarkLibraryChecked(lib.ID, "")
+		return false, st.MarkLibraryChecked(ctx, lib.ID, "")
 	}
 	// 指纹变化时先不改状态：由扫描任务成功后落新指纹，失败/入队失败不会被吞掉。
 	return true, nil

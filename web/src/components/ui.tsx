@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Loader2, Search, X } from 'lucide-react';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle';
@@ -106,34 +106,70 @@ export function SearchField({
   value,
   onChange,
   placeholder,
+  label,
   className = '',
 }: {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  /** 读屏名称；缺省回落到 placeholder，保证控件一定有可访问名称。 */
+  label?: string;
   className?: string;
 }) {
   return (
     <div className={`search-field ${className}`}>
-      <Search size={14} className="search-field__icon" />
+      <Search size={14} className="search-field__icon" aria-hidden="true" />
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        aria-label={label ?? placeholder}
         className="search-field__input"
       />
     </div>
   );
 }
 
-function useOverlay(onClose: () => void) {
+function useOverlay(onClose: () => void, panelRef: React.RefObject<HTMLDivElement | null>) {
   useEffect(() => {
+    // 打开时记住来源焦点并把焦点移入面板；关闭后恢复，键盘用户不会迷路。
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current;
+    panel?.focus();
     const handler = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      // 模态焦点陷阱：Tab 循环限制在面板内部（WCAG 2.4.3 / 2.1.2）。
+      if (event.key !== 'Tab' || !panel) return;
+      const focusables = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusables.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === panel)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', handler);
+      previouslyFocused?.focus?.();
+    };
+  }, [onClose, panelRef]);
 }
 
 export function Overlay({
@@ -142,18 +178,27 @@ export function Overlay({
   side,
   wide,
   centered,
+  ariaLabel,
 }: {
   children: ReactNode;
   onClose: () => void;
   side?: boolean;
   wide?: boolean;
   centered?: boolean;
+  /** 对话框的可访问名称，Modal/Drawer 会传入标题。 */
+  ariaLabel?: string;
 }) {
-  useOverlay(onClose);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlay(onClose, panelRef);
   return (
     <div className="overlay" role="presentation">
       <div className="overlay__backdrop" onClick={onClose} aria-hidden />
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={ariaLabel ?? '对话框'}
+        tabIndex={-1}
         className={`overlay__panel ${
           centered
             ? 'overlay__panel--detail'
@@ -172,8 +217,8 @@ function OverlayHeader({ title, onClose }: { title: string; onClose: () => void 
   return (
     <div className="modal-header">
       <h2 className="modal-header__title">{title}</h2>
-      <button className="icon-btn" onClick={onClose} aria-label="关闭">
-        <X size={15} />
+      <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+        <X size={15} aria-hidden="true" />
       </button>
     </div>
   );
@@ -193,7 +238,7 @@ export function Modal({
   wide?: boolean;
 }) {
   return (
-    <Overlay onClose={onClose} wide={wide}>
+    <Overlay onClose={onClose} wide={wide} ariaLabel={title}>
       <OverlayHeader title={title} onClose={onClose} />
       <div className="modal-body">{children}</div>
       {footer && <div className="modal-footer">{footer}</div>}
@@ -217,7 +262,7 @@ export function Drawer({
   centered?: boolean;
 }) {
   return (
-    <Overlay onClose={onClose} side={!centered} wide={wide} centered={centered}>
+    <Overlay onClose={onClose} side={!centered} wide={wide} centered={centered} ariaLabel={title}>
       <OverlayHeader title={title} onClose={onClose} />
       <div className="modal-body">{children}</div>
       {footer && <div className="modal-footer">{footer}</div>}
@@ -244,7 +289,31 @@ export function SectionTitle({ children, right }: { children: ReactNode; right?:
 }
 
 export function Spinner({ className = '' }: { className?: string }) {
-  return <Loader2 size={14} className={`animate-spin ${className}`} />;
+  return <Loader2 size={14} className={`animate-spin ${className}`} aria-hidden="true" />;
+}
+
+/** 列表加载态：用 role=status 播报，图标本身是装饰。 */
+export function Loading({ text = '加载中…' }: { text?: string }) {
+  return (
+    <div className="empty" role="status">
+      <Spinner />
+      <span className="empty__text">{text}</span>
+    </div>
+  );
+}
+
+/** 列表错误态：常驻可见 + role=alert 播报，不再只靠自动消失的 toast。 */
+export function ErrorState({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  return (
+    <div className="empty" role="alert">
+      <span className="empty__text">{text}</span>
+      {onRetry && (
+        <Button variant="secondary" size="sm" onClick={onRetry}>
+          重试
+        </Button>
+      )}
+    </div>
+  );
 }
 
 export function PageToolbar({ children }: { children: ReactNode }) {

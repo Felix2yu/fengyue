@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Ban, ScrollText } from 'lucide-react';
 import { api, query, shortTime } from '../api';
-import { Badge, Button, Empty, PageToolbar, SearchField, type Tone } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Empty,
+  PageToolbar,
+  SearchField,
+  type Tone,
+  Loading,
+  ErrorState,
+} from '../components/ui';
 import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
 
@@ -43,24 +52,37 @@ export default function LogsPage({ notify }: { notify: (text: string) => void })
   const [paused, setPaused] = useState(false);
   const confirm = useConfirm();
   const limit = 100;
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     const load = () => {
       api<{ items: AppLog[]; total: number }>(
         `/api/logs${query({ level, q: search, offset, limit })}`,
       )
         .then((res) => {
+          if (cancelled) return;
           setItems(res.items);
           setTotal(res.total);
+          setLoadError('');
+          setLoading(false);
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (cancelled) return;
+          setLoadError(err.message);
+          setLoading(false);
+        });
     };
     load();
     if (paused) return;
     const timer = setInterval(() => {
       if (!document.hidden && offset === 0) load();
     }, 3000);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [level, search, offset, paused, refresh, notify]);
 
   const clear = () =>
@@ -119,7 +141,17 @@ export default function LogsPage({ notify }: { notify: (text: string) => void })
       </PageToolbar>
 
       <div className="panel min-h-0 flex-1 overflow-auto">
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <Loading />
+        ) : loadError ? (
+          <ErrorState
+            text={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setRefresh((v) => v + 1);
+            }}
+          />
+        ) : items.length === 0 ? (
           <Empty text="暂无日志记录" icon={<ScrollText size={20} />} />
         ) : (
           <table className="table-base">

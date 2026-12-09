@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, FileVideo, RefreshCw, Scissors, Trash2, Unlink } from 'lucide-react';
 import { api, query, shortTime, sizeText, type Library, type MediaFile, type Page } from '../api';
-import { Badge, Button, Empty, IconButton, PageToolbar, SearchField } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Empty,
+  IconButton,
+  PageToolbar,
+  SearchField,
+  Loading,
+  ErrorState,
+} from '../components/ui';
 import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
 
@@ -30,6 +39,8 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const confirm = useConfirm();
   const limit = 50;
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     api<{ items: Library[] }>('/api/libraries')
@@ -38,6 +49,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
   }, [refresh]);
 
   useEffect(() => {
+    let cancelled = false;
     const timer = setTimeout(() => {
       api<Page<MediaFile>>(
         `/api/media${query({
@@ -52,12 +64,22 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
         })}`,
       )
         .then((res) => {
+          if (cancelled) return;
           setData(res.items);
           setTotal(res.total);
+          setLoadError('');
+          setLoading(false);
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (cancelled) return;
+          setLoadError(err.message);
+          setLoading(false);
+        });
     }, 160);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [search, definition, libraryId, contentType, uncensored, offset, refresh, notify]);
 
   const act = async (path: string, body: unknown, message: string) => {
@@ -113,6 +135,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
         />
         <select
           value={libraryId}
+          aria-label="媒体库"
           onChange={(e) => setParam({ library_id: e.target.value })}
           className="w-full sm:w-36"
         >
@@ -125,6 +148,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
         </select>
         <select
           value={contentType}
+          aria-label="内容类型"
           onChange={(e) => setParam({ type: e.target.value })}
           className="w-full sm:w-28"
         >
@@ -136,6 +160,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
         </select>
         <select
           value={uncensored}
+          aria-label="马赛克状态"
           onChange={(e) => setParam({ uncensored: e.target.value })}
           className="w-full sm:w-24"
         >
@@ -145,6 +170,7 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
         </select>
         <select
           value={definition}
+          aria-label="清晰度"
           onChange={(e) => setParam({ definition: e.target.value })}
           className="w-full sm:w-32"
         >
@@ -173,7 +199,17 @@ export default function MediaPage({ notify }: { notify: (text: string) => void }
       </PageToolbar>
 
       <div className="panel min-h-0 max-h-full overflow-auto">
-        {data.length === 0 ? (
+        {loading && data.length === 0 ? (
+          <Loading />
+        ) : loadError ? (
+          <ErrorState
+            text={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setRefresh((v) => v + 1);
+            }}
+          />
+        ) : data.length === 0 ? (
           <Empty text="没有匹配的文件" icon={<FileVideo size={20} />} />
         ) : (
           <table className="table-base">

@@ -29,13 +29,13 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(dataDir)
+	st, err := store.Open(context.Background(), dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	// 只保留本地 JSON 来源：内置站点默认启用，测试不应发真实网络请求。
-	settings, err := st.GetSettings()
+	settings, err := st.GetSettings(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 		}
 	}
 	settings.Sources = local
-	if err := st.SaveSettings(settings); err != nil {
+	if err := st.SaveSettings(context.Background(), settings); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Config{DataDir: dataDir}
@@ -57,7 +57,7 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 		Name: "test", RootPath: mediaDir, MoveMode: "copy", Automation: "scrape",
 		WriteNFO: true, CopyResources: false, Templates: model.StringMap{},
 	}
-	libID, err := st.CreateLibrary(lib)
+	libID, err := st.CreateLibrary(context.Background(), lib)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,14 +66,14 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 	if err != nil || scanResult["files"] != 1 {
 		t.Fatalf("scan = %v, %v", scanResult, err)
 	}
-	files, _, err := st.ListMediaFiles(store.MediaFilter{LibraryID: libID})
+	files, _, err := st.ListMediaFiles(context.Background(), store.MediaFilter{LibraryID: libID})
 	if err != nil || len(files) != 1 {
 		t.Fatalf("files = %d, %v", len(files), err)
 	}
 	if files[0].Definition != "1080p" {
 		t.Fatalf("definition = %s", files[0].Definition)
 	}
-	m, err := st.GetMetadataByNumber("ABC-123")
+	m, err := st.GetMetadataByNumber(context.Background(), "ABC-123")
 	if err != nil || m == nil {
 		t.Fatalf("metadata = %v, %v", m, err)
 	}
@@ -89,7 +89,7 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 	if scrapeResult["fields"] == 0 {
 		t.Fatalf("scrape result = %v", scrapeResult)
 	}
-	m, _ = st.GetMetadataByNumber("ABC-123")
+	m, _ = st.GetMetadataByNumber(context.Background(), "ABC-123")
 	if m.Title != "测试标题" || len(m.Actors) != 1 || m.Actors[0] != "演员A" {
 		t.Fatalf("metadata = %+v", m)
 	}
@@ -99,7 +99,7 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 
 	// 字段锁定后重新刮削不应覆盖。
 	m.SetLocks([]string{model.FieldTitle})
-	if err := st.UpdateMetadata(m); err != nil {
+	if err := st.UpdateMetadata(context.Background(), m); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dataDir, "sources", "ABC-123.json"), []byte(`{"title":"不应覆盖"}`), 0o644); err != nil {
@@ -108,7 +108,7 @@ func TestScanScrapeAndOrganize(t *testing.T) {
 	if _, err := e.handleScrape(context.Background(), scrapeTask, log); err != nil {
 		t.Fatal(err)
 	}
-	m, _ = st.GetMetadataByNumber("ABC-123")
+	m, _ = st.GetMetadataByNumber(context.Background(), "ABC-123")
 	if m.Title != "测试标题" {
 		t.Fatalf("locked field overwritten: %s", m.Title)
 	}
@@ -146,12 +146,12 @@ func TestMoveUsesTargetRoot(t *testing.T) {
 	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(dataDir)
+	st, err := store.Open(context.Background(), dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	settings, err := st.GetSettings()
+	settings, err := st.GetSettings(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestMoveUsesTargetRoot(t *testing.T) {
 		}
 	}
 	settings.Sources = local
-	if err := st.SaveSettings(settings); err != nil {
+	if err := st.SaveSettings(context.Background(), settings); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Config{DataDir: dataDir}
@@ -171,7 +171,7 @@ func TestMoveUsesTargetRoot(t *testing.T) {
 		Name: "move", RootPath: mediaDir, TargetRoot: targetDir, MoveMode: "move",
 		Automation: "scrape", WriteNFO: true, Templates: model.StringMap{},
 	}
-	libID, err := st.CreateLibrary(lib)
+	libID, err := st.CreateLibrary(context.Background(), lib)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestMoveUsesTargetRoot(t *testing.T) {
 		&model.Task{ID: 1, Type: "scan_library", Payload: model.JSONMap{"library_id": float64(libID)}}, log); err != nil {
 		t.Fatal(err)
 	}
-	files, _, err := st.ListMediaFiles(store.MediaFilter{LibraryID: libID})
+	files, _, err := st.ListMediaFiles(context.Background(), store.MediaFilter{LibraryID: libID})
 	if err != nil || len(files) != 1 {
 		t.Fatalf("files = %d, %v", len(files), err)
 	}
@@ -204,7 +204,7 @@ func TestMoveUsesTargetRoot(t *testing.T) {
 	// 移动模式缺少目标位置时，实际整理必须拒绝。
 	lib.ID = libID
 	lib.TargetRoot = ""
-	if err := st.UpdateLibrary(lib); err != nil {
+	if err := st.UpdateLibrary(context.Background(), lib); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.organizer.Organize(context.Background(), files[0].ID, log); err == nil {
@@ -214,12 +214,12 @@ func TestMoveUsesTargetRoot(t *testing.T) {
 
 func TestFeedFeedFetch(t *testing.T) {
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "data"))
+	st, err := store.Open(context.Background(), filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	feedID, err := st.CreateFeed(&model.Feed{
+	feedID, err := st.CreateFeed(context.Background(), &model.Feed{
 		Name: "local", URL: "file:///not-used", AutoScrape: false, ContentType: "unknown", Enabled: true,
 	})
 	if err != nil {
@@ -227,12 +227,12 @@ func TestFeedFeedFetch(t *testing.T) {
 	}
 	// 直接验证条目去重与入队回调，不依赖网络。
 	item := &model.FeedItem{FeedID: feedID, ItemKey: "guid-1", Number: "ABC-123", Title: "title"}
-	new1, err := st.InsertFeedItem(item)
-	new2, err := st.InsertFeedItem(item)
+	new1, err := st.InsertFeedItem(context.Background(), item)
+	new2, err := st.InsertFeedItem(context.Background(), item)
 	if err != nil || !new1 || new2 {
 		t.Fatalf("dedupe = %t/%t, %v", new1, new2, err)
 	}
-	items, _ := st.ListFeedItems(feedID, 10)
+	items, _ := st.ListFeedItems(context.Background(), feedID, 10)
 	if len(items) != 1 {
 		t.Fatalf("items = %d", len(items))
 	}
@@ -249,7 +249,7 @@ func TestScanPrunesMissingFilesAndToleratesBadRoot(t *testing.T) {
 	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(dataDir)
+	st, err := store.Open(context.Background(), dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestScanPrunesMissingFilesAndToleratesBadRoot(t *testing.T) {
 		Name: "prune", RootPath: mediaDir, MoveMode: "copy", Automation: "register",
 		WriteNFO: false, CopyResources: false, Templates: model.StringMap{},
 	}
-	libID, err := st.CreateLibrary(lib)
+	libID, err := st.CreateLibrary(context.Background(), lib)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestScanPrunesMissingFilesAndToleratesBadRoot(t *testing.T) {
 	if result := scan(); result["missing"] != 1 {
 		t.Fatalf("回收数 = %v, result = %v", result["missing"], result)
 	}
-	files, _, err := st.ListMediaFiles(store.MediaFilter{LibraryID: libID})
+	files, _, err := st.ListMediaFiles(context.Background(), store.MediaFilter{LibraryID: libID})
 	if err != nil || len(files) != 0 {
 		t.Fatalf("幽灵索引仍在: %d, %v", len(files), err)
 	}
@@ -294,7 +294,7 @@ func TestScanPrunesMissingFilesAndToleratesBadRoot(t *testing.T) {
 		Name: "broken", RootPath: filepath.Join(dir, "not-exist"), MoveMode: "copy",
 		Automation: "register", WriteNFO: false, CopyResources: false, Templates: model.StringMap{},
 	}
-	if _, err := st.CreateLibrary(broken); err != nil {
+	if _, err := st.CreateLibrary(context.Background(), broken); err != nil {
 		t.Fatal(err)
 	}
 	result, err := e.handleScan(context.Background(), &model.Task{Type: "scan_library", Payload: model.JSONMap{}}, log)

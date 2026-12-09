@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -22,15 +23,15 @@ func scanActor(row scanner) (*model.Actor, error) {
 
 // SyncMetadataActors 把一条影片的演员名单落成 actor 实体 + 关联。
 // 名单可被后续刮削改写：先删旧关联再建新关联，actor 行本身不删（可能别的影片还挂着）。
-func (s *Store) SyncMetadataActors(metadataID int64, names []string) error {
+func (s *Store) SyncMetadataActors(ctx context.Context, metadataID int64, names []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.syncMetadataActors(metadataID, names)
+	return s.syncMetadataActors(ctx, metadataID, names)
 }
 
 // syncMetadataActors 供已持有 s.mu 的 metadata 写入路径调用。
-func (s *Store) syncMetadataActors(metadataID int64, names []string) error {
-	if _, err := s.DB.Exec(`DELETE FROM metadata_actors WHERE metadata_id=?`, metadataID); err != nil {
+func (s *Store) syncMetadataActors(ctx context.Context, metadataID int64, names []string) error {
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM metadata_actors WHERE metadata_id=?`, metadataID); err != nil {
 		return err
 	}
 	seenName := map[string]bool{}
@@ -41,13 +42,13 @@ func (s *Store) syncMetadataActors(metadataID int64, names []string) error {
 			continue
 		}
 		seenName[strings.ToLower(name)] = true
-		id, err := s.findActorByNameOrAlias(name)
+		id, err := s.findActorByNameOrAlias(ctx, name)
 		if err != nil {
 			return err
 		}
 		if id == 0 {
 			ts := now()
-			res, err := s.DB.Exec(`INSERT INTO actors(name,created_at,updated_at) VALUES(?,?,?)`, name, ts, ts)
+			res, err := s.DB.ExecContext(ctx, `INSERT INTO actors(name,created_at,updated_at) VALUES(?,?,?)`, name, ts, ts)
 			if err != nil {
 				return err
 			}
@@ -60,7 +61,7 @@ func (s *Store) syncMetadataActors(metadataID int64, names []string) error {
 			continue
 		}
 		seenActor[id] = true
-		if _, err := s.DB.Exec(`INSERT OR IGNORE INTO metadata_actors(metadata_id,actor_id) VALUES(?,?)`, metadataID, id); err != nil {
+		if _, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_actors(metadata_id,actor_id) VALUES(?,?)`, metadataID, id); err != nil {
 			return err
 		}
 	}
@@ -69,16 +70,16 @@ func (s *Store) syncMetadataActors(metadataID int64, names []string) error {
 
 // findActorByNameOrAlias 优先按主名精确匹配，再按别名查找；别名冲突时取 id 最小的演员，
 // 保证同一艺名始终归到同一个人。返回 0 表示库中还没有该演员。
-func (s *Store) findActorByNameOrAlias(name string) (int64, error) {
+func (s *Store) findActorByNameOrAlias(ctx context.Context, name string) (int64, error) {
 	var id int64
-	err := s.DB.QueryRow(`SELECT id FROM actors WHERE name=? COLLATE NOCASE ORDER BY id ASC LIMIT 1`, name).Scan(&id)
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM actors WHERE name=? COLLATE NOCASE ORDER BY id ASC LIMIT 1`, name).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
 	if err != sql.ErrNoRows {
 		return 0, err
 	}
-	err = s.DB.QueryRow(`SELECT a.id FROM actors a, json_each(a.aliases) j
+	err = s.DB.QueryRowContext(ctx, `SELECT a.id FROM actors a, json_each(a.aliases) j
 		WHERE trim(j.value)=? COLLATE NOCASE ORDER BY a.id ASC LIMIT 1`, name).Scan(&id)
 	if err == sql.ErrNoRows {
 		return 0, nil
@@ -95,7 +96,7 @@ type ActorFilter struct {
 	Order  string
 }
 
-func (s *Store) ListActors(f ActorFilter) ([]model.Actor, int, error) {
+func (s *Store) ListActors(ctx context.Context, f ActorFilter) ([]model.Actor, int, error) {
 	where := []string{"1=1"}
 	args := []any{}
 	if f.Search != "" {
@@ -110,7 +111,7 @@ func (s *Store) ListActors(f ActorFilter) ([]model.Actor, int, error) {
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM actors a WHERE `+cond, args...).Scan(&total); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM actors a WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	order := map[string]string{
@@ -132,7 +133,7 @@ func (s *Store) ListActors(f ActorFilter) ([]model.Actor, int, error) {
 	if limit > 200 {
 		limit = 200
 	}
-	rows, err := s.DB.Query(`SELECT `+prefixCols(actorCols, "a")+`,
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+prefixCols(actorCols, "a")+`,
 		(SELECT count(*) FROM metadata_actors ma WHERE ma.actor_id=a.id) AS work_count
 		FROM actors a WHERE `+cond+` ORDER BY `+col+` `+dir+`, a.id ASC LIMIT ? OFFSET ?`,
 		append(args, limit, offset)...)
@@ -152,15 +153,15 @@ func (s *Store) ListActors(f ActorFilter) ([]model.Actor, int, error) {
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
-	if err := s.attachActorTags(out); err != nil {
+	if err := s.attachActorTags(ctx, out); err != nil {
 		return nil, 0, err
 	}
 	return out, total, nil
 }
 
-func (s *Store) attachActorTags(actors []model.Actor) error {
+func (s *Store) attachActorTags(ctx context.Context, actors []model.Actor) error {
 	for i := range actors {
-		tags, err := s.ActorTags(actors[i].ID)
+		tags, err := s.ActorTags(ctx, actors[i].ID)
 		if err != nil {
 			return err
 		}
@@ -169,8 +170,8 @@ func (s *Store) attachActorTags(actors []model.Actor) error {
 	return nil
 }
 
-func (s *Store) ActorTags(id int64) ([]model.UserTag, error) {
-	rows, err := s.DB.Query(`SELECT ut.id,ut.name FROM user_tags ut JOIN actor_user_tags aut ON aut.tag_id=ut.id
+func (s *Store) ActorTags(ctx context.Context, id int64) ([]model.UserTag, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT ut.id,ut.name FROM user_tags ut JOIN actor_user_tags aut ON aut.tag_id=ut.id
 		WHERE aut.actor_id=? ORDER BY ut.name`, id)
 	if err != nil {
 		return nil, err
@@ -187,9 +188,9 @@ func (s *Store) ActorTags(id int64) ([]model.UserTag, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) GetActor(id int64) (*model.Actor, error) {
+func (s *Store) GetActor(ctx context.Context, id int64) (*model.Actor, error) {
 	var a model.Actor
-	err := s.DB.QueryRow(`SELECT `+prefixCols(actorCols, "a")+`,
+	err := s.DB.QueryRowContext(ctx, `SELECT `+prefixCols(actorCols, "a")+`,
 		(SELECT count(*) FROM metadata_actors ma WHERE ma.actor_id=a.id)
 		FROM actors a WHERE a.id=?`, id).Scan(
 		&a.ID, &a.Name, &a.Aliases, &a.PosterURL, &a.Bio, &a.BirthDate, &a.Gender,
@@ -200,7 +201,7 @@ func (s *Store) GetActor(id int64) (*model.Actor, error) {
 	if err != nil {
 		return nil, err
 	}
-	tags, err := s.ActorTags(id)
+	tags, err := s.ActorTags(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -209,28 +210,28 @@ func (s *Store) GetActor(id int64) (*model.Actor, error) {
 }
 
 // FindActor 按主名或别名定位演员，供建档查重等外部调用。
-func (s *Store) FindActor(name string) (*model.Actor, error) {
-	id, err := s.findActorByNameOrAlias(name)
+func (s *Store) FindActor(ctx context.Context, name string) (*model.Actor, error) {
+	id, err := s.findActorByNameOrAlias(ctx, name)
 	if err != nil || id == 0 {
 		return nil, err
 	}
-	return s.GetActor(id)
+	return s.GetActor(ctx, id)
 }
 
-func (s *Store) GetActorByName(name string) (*model.Actor, error) {
+func (s *Store) GetActorByName(ctx context.Context, name string) (*model.Actor, error) {
 	var id int64
-	err := s.DB.QueryRow(`SELECT id FROM actors WHERE name=? COLLATE NOCASE`, strings.TrimSpace(name)).Scan(&id)
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM actors WHERE name=? COLLATE NOCASE`, strings.TrimSpace(name)).Scan(&id)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return s.GetActor(id)
+	return s.GetActor(ctx, id)
 }
 
 // ActorWorks 返回该演员关联的影片条目，供演员详情展示作品。
-func (s *Store) ActorWorks(actorID int64, limit int) ([]model.Metadata, int, error) {
+func (s *Store) ActorWorks(ctx context.Context, actorID int64, limit int) ([]model.Metadata, int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -238,10 +239,10 @@ func (s *Store) ActorWorks(actorID int64, limit int) ([]model.Metadata, int, err
 		limit = 200
 	}
 	var total int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM metadata_actors WHERE actor_id=?`, actorID).Scan(&total); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM metadata_actors WHERE actor_id=?`, actorID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.DB.Query(`SELECT `+prefixCols(metadataCols, "m")+` FROM metadata m
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+prefixCols(metadataCols, "m")+` FROM metadata m
 		JOIN metadata_actors ma ON ma.metadata_id=m.id WHERE ma.actor_id=?
 		ORDER BY m.updated_at DESC, m.id DESC LIMIT ?`, actorID, limit)
 	if err != nil {
@@ -259,17 +260,17 @@ func (s *Store) ActorWorks(actorID int64, limit int) ([]model.Metadata, int, err
 	return out, total, rows.Err()
 }
 
-func (s *Store) UpsertActor(a *model.Actor, fields map[string]any, sources model.StringMap) error {
+func (s *Store) UpsertActor(ctx context.Context, a *model.Actor, fields map[string]any, sources model.StringMap) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	existing, err := s.GetActorByName(a.Name)
+	existing, err := s.GetActorByName(ctx, a.Name)
 	if err != nil {
 		return err
 	}
 	ts := now()
 	if existing == nil {
 		a.CreatedAt, a.UpdatedAt = ts, ts
-		res, err := s.DB.Exec(`INSERT INTO actors(name,aliases,poster_url,bio,birth_date,gender,raw,field_sources,locked_fields,created_at,updated_at,scraped_at)
+		res, err := s.DB.ExecContext(ctx, `INSERT INTO actors(name,aliases,poster_url,bio,birth_date,gender,raw,field_sources,locked_fields,created_at,updated_at,scraped_at)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, a.Name, a.Aliases, a.PosterURL, a.Bio, a.BirthDate, a.Gender,
 			a.Raw, a.FieldSources, a.LockedFields, a.CreatedAt, a.UpdatedAt, a.ScrapedAt)
 		if err != nil {
@@ -281,13 +282,13 @@ func (s *Store) UpsertActor(a *model.Actor, fields map[string]any, sources model
 	a.ID = existing.ID
 	a.CreatedAt = existing.CreatedAt
 	a.UpdatedAt = ts
-	_, err = s.DB.Exec(`UPDATE actors SET aliases=?,poster_url=?,bio=?,birth_date=?,gender=?,raw=?,field_sources=?,
+	_, err = s.DB.ExecContext(ctx, `UPDATE actors SET aliases=?,poster_url=?,bio=?,birth_date=?,gender=?,raw=?,field_sources=?,
 		locked_fields=?,scraped_at=?,updated_at=? WHERE id=?`, a.Aliases, a.PosterURL, a.Bio, a.BirthDate,
 		a.Gender, a.Raw, a.FieldSources, a.LockedFields, a.ScrapedAt, a.UpdatedAt, a.ID)
 	return err
 }
 
-func (s *Store) PatchActor(a *model.Actor, fields map[string]any) error {
+func (s *Store) PatchActor(ctx context.Context, a *model.Actor, fields map[string]any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, value := range fields {
@@ -307,37 +308,37 @@ func (s *Store) PatchActor(a *model.Actor, fields map[string]any) error {
 		}
 	}
 	a.UpdatedAt = now()
-	_, err := s.DB.Exec(`UPDATE actors SET name=?,aliases=?,poster_url=?,bio=?,birth_date=?,gender=?,updated_at=? WHERE id=?`,
+	_, err := s.DB.ExecContext(ctx, `UPDATE actors SET name=?,aliases=?,poster_url=?,bio=?,birth_date=?,gender=?,updated_at=? WHERE id=?`,
 		a.Name, a.Aliases, a.PosterURL, a.Bio, a.BirthDate, a.Gender, a.UpdatedAt, a.ID)
 	return err
 }
 
 // MergeActor 把来源演员的作品关联、用户标签、别名与缺失资料迁到目标，再删除来源行。
 // 来源主名会并入目标别名，之后刮削遇到该名字会命中目标演员。
-func (s *Store) MergeActor(targetID, sourceID int64) error {
+func (s *Store) MergeActor(ctx context.Context, targetID, sourceID int64) error {
 	if targetID == sourceID {
 		return fmt.Errorf("目标与来源不能是同一演员")
 	}
-	target, err := s.GetActor(targetID)
+	target, err := s.GetActor(ctx, targetID)
 	if err != nil || target == nil {
 		return fmt.Errorf("目标演员不存在")
 	}
-	source, err := s.GetActor(sourceID)
+	source, err := s.GetActor(ctx, sourceID)
 	if err != nil || source == nil {
 		return fmt.Errorf("来源演员不存在")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.DB.Begin()
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO metadata_actors(metadata_id,actor_id)
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_actors(metadata_id,actor_id)
 		SELECT metadata_id,? FROM metadata_actors WHERE actor_id=?`, targetID, sourceID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO actor_user_tags(actor_id,tag_id)
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO actor_user_tags(actor_id,tag_id)
 		SELECT ?,tag_id FROM actor_user_tags WHERE actor_id=?`, targetID, sourceID); err != nil {
 		return err
 	}
@@ -371,23 +372,23 @@ func (s *Store) MergeActor(targetID, sourceID int64) error {
 		target.Gender = source.Gender
 	}
 	ts := now()
-	if _, err := tx.Exec(`UPDATE actors SET aliases=?,poster_url=?,bio=?,birth_date=?,gender=?,updated_at=? WHERE id=?`,
+	if _, err := tx.ExecContext(ctx, `UPDATE actors SET aliases=?,poster_url=?,bio=?,birth_date=?,gender=?,updated_at=? WHERE id=?`,
 		aliases, target.PosterURL, target.Bio, target.BirthDate, target.Gender, ts, targetID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM actors WHERE id=?`, sourceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM actors WHERE id=?`, sourceID); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (s *Store) DeleteActor(id int64) error {
-	_, err := s.DB.Exec(`DELETE FROM actors WHERE id=?`, id)
+func (s *Store) DeleteActor(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM actors WHERE id=?`, id)
 	return err
 }
 
-func (s *Store) ListActorNames() ([]string, error) {
-	rows, err := s.DB.Query(`SELECT name FROM actors ORDER BY name`)
+func (s *Store) ListActorNames(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT name FROM actors ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -404,8 +405,8 @@ func (s *Store) ListActorNames() ([]string, error) {
 }
 
 // SetActorAlias 增删演员别名；同名（忽略大小写）不重复写入。
-func (s *Store) SetActorAlias(actorID int64, alias string, attach bool) error {
-	a, err := s.GetActor(actorID)
+func (s *Store) SetActorAlias(ctx context.Context, actorID int64, alias string, attach bool) error {
+	a, err := s.GetActor(ctx, actorID)
 	if err != nil || a == nil {
 		return fmt.Errorf("演员不存在")
 	}
@@ -430,27 +431,27 @@ func (s *Store) SetActorAlias(actorID int64, alias string, attach bool) error {
 	}
 	a.Aliases = out
 	a.UpdatedAt = now()
-	_, err = s.DB.Exec(`UPDATE actors SET aliases=?,updated_at=? WHERE id=?`, a.Aliases, a.UpdatedAt, actorID)
+	_, err = s.DB.ExecContext(ctx, `UPDATE actors SET aliases=?,updated_at=? WHERE id=?`, a.Aliases, a.UpdatedAt, actorID)
 	return err
 }
 
-func (s *Store) SetActorTag(actorID int64, tagName string, attach bool) error {
-	tx, err := s.DB.Begin()
+func (s *Store) SetActorTag(ctx context.Context, actorID int64, tagName string, attach bool) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO user_tags(name) VALUES(?)`, tagName); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO user_tags(name) VALUES(?)`, tagName); err != nil {
 		return err
 	}
 	var tagID int64
-	if err := tx.QueryRow(`SELECT id FROM user_tags WHERE name=?`, tagName).Scan(&tagID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM user_tags WHERE name=?`, tagName).Scan(&tagID); err != nil {
 		return err
 	}
 	if attach {
-		_, err = tx.Exec(`INSERT OR IGNORE INTO actor_user_tags(actor_id,tag_id) VALUES(?,?)`, actorID, tagID)
+		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO actor_user_tags(actor_id,tag_id) VALUES(?,?)`, actorID, tagID)
 	} else {
-		_, err = tx.Exec(`DELETE FROM actor_user_tags WHERE actor_id=? AND tag_id=?`, actorID, tagID)
+		_, err = tx.ExecContext(ctx, `DELETE FROM actor_user_tags WHERE actor_id=? AND tag_id=?`, actorID, tagID)
 	}
 	if err != nil {
 		return err

@@ -11,14 +11,14 @@ import (
 
 func (s *Server) handleListMetadata(w http.ResponseWriter, r *http.Request) {
 	offset, limit := pageQuery(r)
-	cfg, err := s.store.GetSettings()
+	cfg, err := s.store.GetSettings(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListMetadata", err)
 		return
 	}
 	q := r.URL.Query()
 	favorite := boolQuery(r, "favorite")
-	items, total, err := s.store.ListMetadata(store.MetadataFilter{
+	items, total, err := s.store.ListMetadata(r.Context(), store.MetadataFilter{
 		Search: q.Get("search"), Number: q.Get("number"), ContentType: q.Get("content_type"),
 		Actor: q.Get("actor"), Tag: q.Get("tag"), LibraryID: int64(intQuery(r, "library_id")),
 		Studio: q.Get("studio"), Publisher: q.Get("publisher"),
@@ -27,7 +27,7 @@ func (s *Server) handleListMetadata(w http.ResponseWriter, r *http.Request) {
 		Offset: offset, Limit: limit, Sort: q.Get("sort_by"), Order: q.Get("order"),
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListMetadata", err)
 		return
 	}
 	// 列表项不返回 raw / field_sources（详情才有）。
@@ -37,10 +37,10 @@ func (s *Server) handleListMetadata(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, model.Page[model.Metadata]{Items: items, Total: total, Offset: offset, Limit: limit})
 }
 
-func (s *Server) handleListCategories(w http.ResponseWriter, _ *http.Request) {
-	groups, err := s.store.ListCategories()
+func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
+	groups, err := s.store.ListCategories(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListCategories", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
@@ -60,20 +60,23 @@ func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "番号无法识别，请检查格式（例如 ABC-123）")
 		return
 	}
-	existing, err := s.store.GetMetadataByNumber(number)
+	existing, err := s.store.GetMetadataByNumber(r.Context(), number)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleCreateMetadata", err)
 		return
 	}
 	if existing != nil {
-		writeJSON(w, http.StatusOK, existing)
+		// 创建语义下的重复不是成功：409 + 已存在 id，方便客户端转为打开既有条目。
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"detail": "番号已存在", "created": false, "id": existing.ID,
+		})
 		return
 	}
 	if req.ContentType == "" {
 		req.ContentType = parsing.DetectContentType(number, "")
 	}
 	m := &model.Metadata{Number: number, ContentType: req.ContentType}
-	id, err := s.store.UpsertMetadata(m)
+	id, err := s.store.UpsertMetadata(r.Context(), m)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -100,6 +103,9 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 		for _, line := range strings.Split(req.Text, "\n") {
 			lines = append(lines, line)
 		}
+	}
+	if batchTooLarge(w, len(lines)) {
+		return
 	}
 	scrape := true
 	if req.Scrape != nil {
@@ -132,18 +138,20 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[number] = true
 		processed++
-		m, err := s.store.GetMetadataByNumber(number)
+		m, err := s.store.GetMetadataByNumber(r.Context(), number)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, "handleImportMetadata", err)
 			return
 		}
 		if m != nil {
 			existed = append(existed, map[string]any{"number": number, "id": m.ID})
 			if scrape && len(m.Raw) == 0 {
-				if _, err := s.enqueue("scrape", map[string]any{
+				if _, err := s.enqueue(r.Context(), "scrape", map[string]any{
 					"number": number, "content_type": m.ContentType,
 				}, 5); err == nil {
 					queued++
+				} else {
+					invalid = append(invalid, map[string]any{"line": line, "reason": "入队刮削失败: " + err.Error()})
 				}
 			}
 			continue
@@ -153,17 +161,19 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 			contentType = parsing.DetectContentType(number, "")
 		}
 		item := &model.Metadata{Number: number, ContentType: contentType}
-		id, err := s.store.UpsertMetadata(item)
+		id, err := s.store.UpsertMetadata(r.Context(), item)
 		if err != nil {
 			invalid = append(invalid, map[string]any{"line": line, "reason": err.Error()})
 			continue
 		}
 		created = append(created, map[string]any{"number": number, "id": id})
 		if scrape {
-			if _, err := s.enqueue("scrape", map[string]any{
+			if _, err := s.enqueue(r.Context(), "scrape", map[string]any{
 				"number": number, "content_type": contentType,
 			}, 5); err == nil {
 				queued++
+			} else {
+				invalid = append(invalid, map[string]any{"line": line, "reason": "入队刮削失败: " + err.Error()})
 			}
 		}
 	}
@@ -179,15 +189,35 @@ func (s *Server) handleGetMetadata(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	m, err := s.store.GetMetadata(id)
-	if err != nil || m == nil {
+	m, err := s.store.GetMetadata(r.Context(), id)
+	if err != nil {
+		s.internalError(w, "handleGetMetadata", err)
+		return
+	}
+	if m == nil {
 		writeError(w, http.StatusNotFound, "条目不存在")
 		return
 	}
-	comments, _ := s.store.Comments(id)
-	tags, _ := s.store.TagsForMetadata(id)
-	files, _, _ := s.store.ListMediaFiles(store.MediaFilter{MetadataID: id, Limit: 200})
-	cfg, _ := s.store.GetSettings()
+	comments, err := s.store.Comments(r.Context(), id)
+	if err != nil {
+		s.internalError(w, "handleGetMetadata", err)
+		return
+	}
+	tags, err := s.store.TagsForMetadata(r.Context(), id)
+	if err != nil {
+		s.internalError(w, "handleGetMetadata", err)
+		return
+	}
+	files, _, err := s.store.ListMediaFiles(r.Context(), store.MediaFilter{MetadataID: id, Limit: 200})
+	if err != nil {
+		s.internalError(w, "handleGetMetadata", err)
+		return
+	}
+	cfg, err := s.store.GetSettings(r.Context())
+	if err != nil {
+		s.internalError(w, "handleGetMetadata", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"item": m, "comments": comments, "user_tags": tags, "files": files,
 		"favorite_name": cfg.FeatureTags.Favorite,
@@ -200,7 +230,7 @@ func (s *Server) handlePatchMetadata(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	m, err := s.store.GetMetadata(id)
+	m, err := s.store.GetMetadata(r.Context(), id)
 	if err != nil || m == nil {
 		writeError(w, http.StatusNotFound, "条目不存在")
 		return
@@ -219,7 +249,7 @@ func (s *Server) handlePatchMetadata(w http.ResponseWriter, r *http.Request) {
 			m.FieldSources[field] = "manual"
 		}
 	}
-	if err := s.store.UpdateMetadata(m); err != nil {
+	if err := s.store.UpdateMetadata(r.Context(), m); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -253,7 +283,7 @@ func (s *Server) handleAdoptSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "不支持按来源采用的字段")
 		return
 	}
-	m, err := s.store.GetMetadata(id)
+	m, err := s.store.GetMetadata(r.Context(), id)
 	if err != nil || m == nil {
 		writeError(w, http.StatusNotFound, "条目不存在")
 		return
@@ -273,8 +303,8 @@ func (s *Server) handleAdoptSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "字段值无效")
 		return
 	}
-	if err := s.store.UpdateMetadata(m); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.UpdateMetadata(r.Context(), m); err != nil {
+		s.internalError(w, "handleAdoptSource", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -288,8 +318,8 @@ func (s *Server) handleDeleteMetadata(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.store.DeleteMetadata(id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.DeleteMetadata(r.Context(), id); err != nil {
+		s.internalError(w, "handleDeleteMetadata", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -301,7 +331,7 @@ func (s *Server) handleMetadataLocks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	m, err := s.store.GetMetadata(id)
+	m, err := s.store.GetMetadata(r.Context(), id)
 	if err != nil || m == nil {
 		writeError(w, http.StatusNotFound, "条目不存在")
 		return
@@ -314,7 +344,7 @@ func (s *Server) handleMetadataLocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.SetLocks(req.Fields)
-	if err := s.store.UpdateMetadata(m); err != nil {
+	if err := s.store.UpdateMetadata(r.Context(), m); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -330,10 +360,13 @@ func (s *Server) handleBatchScrape(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if batchTooLarge(w, len(req.IDs)) {
+		return
+	}
 	taskIDs := []int64{}
 	missing := []int64{}
 	for _, id := range req.IDs {
-		m, err := s.store.GetMetadata(id)
+		m, err := s.store.GetMetadata(r.Context(), id)
 		if err != nil || m == nil {
 			missing = append(missing, id)
 			continue
@@ -342,7 +375,7 @@ func (s *Server) handleBatchScrape(w http.ResponseWriter, r *http.Request) {
 		if req.UseCache != nil {
 			payload["use_cache"] = *req.UseCache
 		}
-		taskID, err := s.enqueue("rescrape", payload, 5)
+		taskID, err := s.enqueue(r.Context(), "rescrape", payload, 5)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -361,9 +394,12 @@ func (s *Server) handleMetadataBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	cfg, err := s.store.GetSettings()
+	cfg, err := s.store.GetSettings(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleMetadataBatch", err)
+		return
+	}
+	if batchTooLarge(w, len(req.IDs)) {
 		return
 	}
 	changed, missing, skipped := 0, []int64{}, 0
@@ -374,21 +410,21 @@ func (s *Server) handleMetadataBatch(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seen[id] = true
-		m, err := s.store.GetMetadata(id)
+		m, err := s.store.GetMetadata(r.Context(), id)
 		if err != nil || m == nil {
 			missing = append(missing, id)
 			continue
 		}
 		switch req.Action {
 		case "favorite", "unfavorite":
-			if err := s.store.SetMetadataTag(id, cfg.FeatureTags.Favorite, req.Action == "favorite"); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
+			if err := s.store.SetMetadataTag(r.Context(), id, cfg.FeatureTags.Favorite, req.Action == "favorite"); err != nil {
+				s.internalError(w, "handleMetadataBatch", err)
 				return
 			}
 			changed++
 		case "delete":
-			if err := s.store.DeleteMetadata(id); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
+			if err := s.store.DeleteMetadata(r.Context(), id); err != nil {
+				s.internalError(w, "handleMetadataBatch", err)
 				return
 			}
 			changed++
@@ -415,8 +451,8 @@ func (s *Server) handleMergeMetadata(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	target, err := s.store.GetMetadata(req.TargetID)
-	source, err2 := s.store.GetMetadata(req.SourceID)
+	target, err := s.store.GetMetadata(r.Context(), req.TargetID)
+	source, err2 := s.store.GetMetadata(r.Context(), req.SourceID)
 	if err != nil || err2 != nil || target == nil || source == nil || req.TargetID == req.SourceID {
 		writeError(w, http.StatusBadRequest, "目标或来源条目不存在")
 		return
@@ -430,17 +466,17 @@ func (s *Server) handleMergeMetadata(w http.ResponseWriter, r *http.Request) {
 			target.Raw[site] = data
 		}
 	}
-	if err := s.store.UpdateMetadata(target); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.UpdateMetadata(r.Context(), target); err != nil {
+		s.internalError(w, "handleMergeMetadata", err)
 		return
 	}
-	if err := s.store.MergeMetadata(req.TargetID, req.SourceID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.MergeMetadata(r.Context(), req.TargetID, req.SourceID); err != nil {
+		s.internalError(w, "handleMergeMetadata", err)
 		return
 	}
 	if req.Rescrape {
-		if _, err := s.enqueue("scrape", map[string]any{"number": target.Number}, 5); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if _, err := s.enqueue(r.Context(), "scrape", map[string]any{"number": target.Number}, 5); err != nil {
+			s.internalError(w, "handleMergeMetadata", err)
 			return
 		}
 	}
@@ -465,9 +501,9 @@ func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "评论正文长度必须在 1-10000 之间")
 		return
 	}
-	commentID, err := s.store.AddComment(id, req.Body)
+	commentID, err := s.store.AddComment(r.Context(), id, req.Body)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleAddComment", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": commentID})
@@ -486,8 +522,13 @@ func (s *Server) handleUpdateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.store.UpdateComment(id, strings.TrimSpace(req.Body)); err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+	req.Body = strings.TrimSpace(req.Body)
+	if req.Body == "" || len([]rune(req.Body)) > 10000 {
+		writeError(w, http.StatusBadRequest, "评论正文长度必须在 1-10000 之间")
+		return
+	}
+	if err := s.store.UpdateComment(r.Context(), id, req.Body); err != nil {
+		writeError(w, http.StatusNotFound, "评论不存在")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -499,8 +540,8 @@ func (s *Server) handleDeleteComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.store.DeleteComment(id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.DeleteComment(r.Context(), id); err != nil {
+		s.internalError(w, "handleDeleteComment", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -521,18 +562,22 @@ func (s *Server) handleMetadataTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	attach := req.Action != "detach"
-	if err := s.store.SetMetadataTag(id, strings.TrimSpace(req.Tag), attach); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.SetMetadataTag(r.Context(), id, strings.TrimSpace(req.Tag), attach); err != nil {
+		s.internalError(w, "handleMetadataTag", err)
 		return
 	}
-	tags, _ := s.store.TagsForMetadata(id)
+	tags, err := s.store.TagsForMetadata(r.Context(), id)
+	if err != nil {
+		s.internalError(w, "handleMetadataTag", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"user_tags": tags})
 }
 
-func (s *Server) handleListTags(w http.ResponseWriter, _ *http.Request) {
-	tags, err := s.store.ListUserTags()
+func (s *Server) handleListTags(w http.ResponseWriter, r *http.Request) {
+	tags, err := s.store.ListUserTags(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListTags", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": tags})

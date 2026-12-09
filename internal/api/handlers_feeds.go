@@ -7,10 +7,10 @@ import (
 	"github.com/Felix2yu/fengyue/internal/scheduler"
 )
 
-func (s *Server) handleListFeeds(w http.ResponseWriter, _ *http.Request) {
-	items, err := s.store.ListFeeds()
+func (s *Server) handleListFeeds(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ListFeeds(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListFeeds", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
@@ -44,7 +44,7 @@ func (s *Server) handleCreateFeed(w http.ResponseWriter, r *http.Request) {
 		Name: req.Name, URL: req.URL, IntervalMin: req.IntervalMin, AutoScrape: req.AutoScrape,
 		ContentType: req.ContentType, Enabled: enabled,
 	}
-	id, err := s.store.CreateFeed(f)
+	id, err := s.store.CreateFeed(r.Context(), f)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -59,7 +59,7 @@ func (s *Server) handleUpdateFeed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	f, err := s.store.GetFeed(id)
+	f, err := s.store.GetFeed(r.Context(), id)
 	if err != nil || f == nil {
 		writeError(w, http.StatusNotFound, "订阅源不存在")
 		return
@@ -69,7 +69,7 @@ func (s *Server) handleUpdateFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.ID = id
-	if err := s.store.UpdateFeed(f); err != nil {
+	if err := s.store.UpdateFeed(r.Context(), f); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -82,8 +82,8 @@ func (s *Server) handleDeleteFeed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.store.DeleteFeed(id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.DeleteFeed(r.Context(), id); err != nil {
+		s.internalError(w, "handleDeleteFeed", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -95,7 +95,7 @@ func (s *Server) handleFetchFeed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	taskID, err := s.enqueue("feed_fetch", map[string]any{"feed_id": id}, 5)
+	taskID, err := s.enqueue(r.Context(), "feed_fetch", map[string]any{"feed_id": id}, 5)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -109,18 +109,18 @@ func (s *Server) handleFeedItems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	items, err := s.store.ListFeedItems(id, intQuery(r, "limit"))
+	items, err := s.store.ListFeedItems(r.Context(), id, intQuery(r, "limit"))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleFeedItems", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
-func (s *Server) handleListSchedules(w http.ResponseWriter, _ *http.Request) {
-	items, err := s.store.ListSchedules()
+func (s *Server) handleListSchedules(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ListSchedules(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "handleListSchedules", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
@@ -162,7 +162,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		Name: req.Name, Cron: req.Cron, TaskType: req.TaskType, Payload: req.Payload,
 		Enabled: enabled, NextRun: next,
 	}
-	id, err := s.store.CreateSchedule(sc)
+	id, err := s.store.CreateSchedule(r.Context(), sc)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -177,7 +177,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sc, err := s.store.GetSchedule(id)
+	sc, err := s.store.GetSchedule(r.Context(), id)
 	if err != nil || sc == nil {
 		writeError(w, http.StatusNotFound, "计划任务不存在")
 		return
@@ -188,6 +188,11 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sc.ID = id
+	// create 时校验过 task_type，PATCH 换值也必须重验，不能绕到引擎里才报错。
+	if !allowedTaskTypes[sc.TaskType] {
+		writeError(w, http.StatusBadRequest, "未知任务类型")
+		return
+	}
 	if sc.Cron != oldCron {
 		next, err := scheduler.NextRun(sc.Cron)
 		if err != nil {
@@ -199,7 +204,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	if sc.Payload == nil {
 		sc.Payload = model.JSONMap{}
 	}
-	if err := s.store.UpdateSchedule(sc); err != nil {
+	if err := s.store.UpdateSchedule(r.Context(), sc); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -212,8 +217,8 @@ func (s *Server) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.store.DeleteSchedule(id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.DeleteSchedule(r.Context(), id); err != nil {
+		s.internalError(w, "handleDeleteSchedule", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -225,12 +230,12 @@ func (s *Server) handleTriggerSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sc, err := s.store.GetSchedule(id)
+	sc, err := s.store.GetSchedule(r.Context(), id)
 	if err != nil || sc == nil {
 		writeError(w, http.StatusNotFound, "计划任务不存在")
 		return
 	}
-	taskID, err := s.enqueue(sc.TaskType, sc.Payload, 5)
+	taskID, err := s.enqueue(r.Context(), sc.TaskType, sc.Payload, 5)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

@@ -23,6 +23,8 @@ import {
   PageToolbar,
   SectionTitle,
   Toggle,
+  Loading,
+  ErrorState,
 } from '../components/ui';
 import { useConfirm } from '../confirm';
 import type { ThemeMode } from '../theme';
@@ -89,8 +91,15 @@ export default function SettingsPage({
   const [advancedText, setAdvancedText] = useState('');
   const [editingSource, setEditingSource] = useState<Source | null>(null);
   const confirm = useConfirm();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const reload = () => {
+    setLoading(true);
+    setRefresh((v) => v + 1);
+  };
 
   useEffect(() => {
+    let cancelled = false;
     api<SystemInfo>('/api/system')
       .then(setSystem)
       .catch((err: Error) => notify(err.message));
@@ -99,11 +108,21 @@ export default function SettingsPage({
       .catch((err: Error) => notify(err.message));
     api<Settings>('/api/config')
       .then((res) => {
+        if (cancelled) return;
         setSaved(res);
         setDraft(res);
         setAdvancedText(JSON.stringify(res, null, 2));
+        setLoadError('');
+        setLoading(false);
       })
-      .catch((err: Error) => notify(err.message));
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setLoadError(err.message);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [refresh, notify]);
 
   const dirty = Boolean(draft && saved && JSON.stringify(draft) !== JSON.stringify(saved));
@@ -151,12 +170,11 @@ export default function SettingsPage({
     }
   };
 
-  if (!draft) {
-    return (
-      <div className="flex h-full items-center justify-center text-[12.5px] text-ink-mute">
-        正在读取热配置…
-      </div>
-    );
+  if (loadError && !draft) {
+    return <ErrorState text={loadError} onRetry={reload} />;
+  }
+  if (!draft || loading) {
+    return <Loading text="正在读取热配置…" />;
   }
 
   return (
@@ -436,6 +454,7 @@ export default function SettingsPage({
           {advanced && (
             <div className="border-t border-line/60 px-4 pb-4">
               <textarea
+                aria-label="完整热配置 JSON"
                 value={advancedText}
                 onChange={(event) => setAdvancedText(event.target.value)}
                 spellCheck={false}

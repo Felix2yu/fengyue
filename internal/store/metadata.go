@@ -1,7 +1,9 @@
 package store
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -56,8 +58,8 @@ type CategoryCount struct {
 }
 
 // GetMetadata 按 id 取详情。
-func (s *Store) GetMetadata(id int64) (*model.Metadata, error) {
-	m, err := scanMetadata(s.DB.QueryRow(`SELECT `+metadataCols+` FROM metadata WHERE id=?`, id))
+func (s *Store) GetMetadata(ctx context.Context, id int64) (*model.Metadata, error) {
+	m, err := scanMetadata(s.DB.QueryRowContext(ctx, `SELECT `+metadataCols+` FROM metadata WHERE id=?`, id))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -65,8 +67,8 @@ func (s *Store) GetMetadata(id int64) (*model.Metadata, error) {
 }
 
 // GetMetadataByNumber 按番号取条目（大小写不敏感）。
-func (s *Store) GetMetadataByNumber(number string) (*model.Metadata, error) {
-	m, err := scanMetadata(s.DB.QueryRow(`SELECT `+metadataCols+` FROM metadata WHERE number=? COLLATE NOCASE`, number))
+func (s *Store) GetMetadataByNumber(ctx context.Context, number string) (*model.Metadata, error) {
+	m, err := scanMetadata(s.DB.QueryRowContext(ctx, `SELECT `+metadataCols+` FROM metadata WHERE number=? COLLATE NOCASE`, number))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -74,17 +76,17 @@ func (s *Store) GetMetadataByNumber(number string) (*model.Metadata, error) {
 }
 
 // UpsertMetadata 按番号创建或更新条目。仅更新可写字段，raw 始终刷新。
-func (s *Store) UpsertMetadata(m *model.Metadata) (int64, error) {
+func (s *Store) UpsertMetadata(ctx context.Context, m *model.Metadata) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	existing, err := s.GetMetadataByNumber(m.Number)
+	existing, err := s.GetMetadataByNumber(ctx, m.Number)
 	if err != nil {
 		return 0, err
 	}
 	if existing == nil {
 		ts := now()
 		m.CreatedAt, m.UpdatedAt = ts, ts
-		res, err := s.DB.Exec(`INSERT INTO metadata(number,content_type,title,release_date,studio,publisher,series,
+		res, err := s.DB.ExecContext(ctx, `INSERT INTO metadata(number,content_type,title,release_date,studio,publisher,series,
 			director,actors,tags,plot,poster_url,thumb_url,fanart,scores,raw,field_sources,locked_fields,created_at,updated_at)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			m.Number, m.ContentType, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series,
@@ -97,7 +99,7 @@ func (s *Store) UpsertMetadata(m *model.Metadata) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
-		if err := s.syncMetadataActors(m.ID, m.Actors); err != nil {
+		if err := s.syncMetadataActors(ctx, m.ID, m.Actors); err != nil {
 			return 0, fmt.Errorf("同步演员失败: %w", err)
 		}
 		return m.ID, nil
@@ -105,7 +107,7 @@ func (s *Store) UpsertMetadata(m *model.Metadata) (int64, error) {
 	m.ID = existing.ID
 	m.CreatedAt = existing.CreatedAt
 	m.UpdatedAt = now()
-	_, err = s.DB.Exec(`UPDATE metadata SET content_type=?,title=?,release_date=?,studio=?,publisher=?,series=?,
+	_, err = s.DB.ExecContext(ctx, `UPDATE metadata SET content_type=?,title=?,release_date=?,studio=?,publisher=?,series=?,
 		director=?,actors=?,tags=?,plot=?,poster_url=?,thumb_url=?,fanart=?,scores=?,raw=?,field_sources=?,
 		locked_fields=?,updated_at=? WHERE id=?`,
 		m.ContentType, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director,
@@ -114,16 +116,16 @@ func (s *Store) UpsertMetadata(m *model.Metadata) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := s.syncMetadataActors(m.ID, m.Actors); err != nil {
+	if err := s.syncMetadataActors(ctx, m.ID, m.Actors); err != nil {
 		return 0, fmt.Errorf("同步演员失败: %w", err)
 	}
 	return m.ID, nil
 }
 
 // UpdateMetadata 写回已有条目。
-func (s *Store) UpdateMetadata(m *model.Metadata) error {
+func (s *Store) UpdateMetadata(ctx context.Context, m *model.Metadata) error {
 	m.UpdatedAt = now()
-	_, err := s.DB.Exec(`UPDATE metadata SET title=?,release_date=?,studio=?,publisher=?,series=?,director=?,
+	_, err := s.DB.ExecContext(ctx, `UPDATE metadata SET title=?,release_date=?,studio=?,publisher=?,series=?,director=?,
 		actors=?,tags=?,plot=?,poster_url=?,thumb_url=?,fanart=?,scores=?,raw=?,field_sources=?,
 		locked_fields=?,updated_at=? WHERE id=?`,
 		m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director, m.Actors, m.Tags,
@@ -132,11 +134,11 @@ func (s *Store) UpdateMetadata(m *model.Metadata) error {
 	if err != nil {
 		return err
 	}
-	return s.SyncMetadataActors(m.ID, m.Actors)
+	return s.SyncMetadataActors(ctx, m.ID, m.Actors)
 }
 
 // ListMetadata 返回分页条目。
-func (s *Store) ListMetadata(f MetadataFilter) ([]model.Metadata, int, error) {
+func (s *Store) ListMetadata(ctx context.Context, f MetadataFilter) ([]model.Metadata, int, error) {
 	where := []string{"1=1"}
 	args := []any{}
 	if f.Search != "" {
@@ -186,7 +188,7 @@ func (s *Store) ListMetadata(f MetadataFilter) ([]model.Metadata, int, error) {
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM metadata m WHERE `+cond, args...).Scan(&total); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM metadata m WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	order := map[string]string{
@@ -208,7 +210,7 @@ func (s *Store) ListMetadata(f MetadataFilter) ([]model.Metadata, int, error) {
 	if limit > 200 {
 		limit = 200
 	}
-	rows, err := s.DB.Query(`SELECT `+prefixCols(metadataCols, "m")+` FROM metadata m WHERE `+cond+` ORDER BY `+col+` `+dir+`, m.id `+dir+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+prefixCols(metadataCols, "m")+` FROM metadata m WHERE `+cond+` ORDER BY `+col+` `+dir+`, m.id `+dir+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -226,22 +228,21 @@ func (s *Store) ListMetadata(f MetadataFilter) ([]model.Metadata, int, error) {
 
 // ListCategories 聚合分类菜单：片商/发行商/系列/导演直接分组，
 // 演员与标签是 JSON 数组列，用 json_each 展开。空值不计入。
-func (s *Store) ListCategories() (map[string][]CategoryCount, error) {
+func (s *Store) ListCategories(ctx context.Context) (map[string][]CategoryCount, error) {
 	out := map[string][]CategoryCount{
 		"studio": {}, "publisher": {}, "series": {}, "director": {},
 		"actor": {}, "tag": {},
 	}
 	for _, col := range []string{"studio", "publisher", "series", "director"} {
-		rows, err := s.DB.Query(`SELECT ` + col + `, count(*) FROM metadata
-			WHERE ` + col + `<>'' GROUP BY lower(` + col + `) ORDER BY count(*) DESC, ` + col + ` ASC`)
+		rows, err := s.DB.QueryContext(ctx, `SELECT `+col+`, count(*) FROM metadata
+			WHERE `+col+`<>'' GROUP BY lower(`+col+`) ORDER BY count(*) DESC, `+col+` ASC`)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var c CategoryCount
 			if err := rows.Scan(&c.Value, &c.Count); err != nil {
-				_ = rows.Close()
-				return nil, err
+				return nil, errors.Join(err, rows.Close())
 			}
 			out[col] = append(out[col], c)
 		}
@@ -261,21 +262,20 @@ func (s *Store) ListCategories() (map[string][]CategoryCount, error) {
 		// 历史库里还没有 actor 行时退回 metadata.actors 的 JSON 数组。
 		if col == "actor" {
 			var n int
-			if err := s.DB.QueryRow(`SELECT count(*) FROM actors`).Scan(&n); err == nil && n > 0 {
+			if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM actors`).Scan(&n); err == nil && n > 0 {
 				query = `SELECT a.name, count(DISTINCT ma.metadata_id) FROM actors a
 					JOIN metadata_actors ma ON ma.actor_id=a.id GROUP BY lower(a.name)
 					ORDER BY count(DISTINCT ma.metadata_id) DESC, a.name ASC`
 			}
 		}
-		rows, err := s.DB.Query(query)
+		rows, err := s.DB.QueryContext(ctx, query)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var c CategoryCount
 			if err := rows.Scan(&c.Value, &c.Count); err != nil {
-				_ = rows.Close()
-				return nil, err
+				return nil, errors.Join(err, rows.Close())
 			}
 			out[col] = append(out[col], c)
 		}
@@ -295,44 +295,44 @@ func prefixCols(cols, prefix string) string {
 }
 
 // DeleteMetadata 删除条目并解除文件关联；文件本身保留。
-func (s *Store) DeleteMetadata(id int64) error {
-	_, err := s.DB.Exec(`DELETE FROM metadata WHERE id=?`, id)
+func (s *Store) DeleteMetadata(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM metadata WHERE id=?`, id)
 	return err
 }
 
 // MergeMetadata 把来源条目的关系迁到目标条目并删除来源。
-func (s *Store) MergeMetadata(targetID, sourceID int64) error {
-	tx, err := s.DB.Begin()
+func (s *Store) MergeMetadata(ctx context.Context, targetID, sourceID int64) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE media_files SET metadata_id=? WHERE metadata_id=?`, targetID, sourceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE media_files SET metadata_id=? WHERE metadata_id=?`, targetID, sourceID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO comments(metadata_id,body,created_at,updated_at)
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO comments(metadata_id,body,created_at,updated_at)
 		SELECT ?,body,created_at,updated_at FROM comments WHERE metadata_id=?`, targetID, sourceID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO metadata_user_tags(metadata_id,tag_id)
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_user_tags(metadata_id,tag_id)
 		SELECT ?,tag_id FROM metadata_user_tags WHERE metadata_id=?`, targetID, sourceID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM comments WHERE metadata_id=?`, sourceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM comments WHERE metadata_id=?`, sourceID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM metadata_user_tags WHERE metadata_id=?`, sourceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM metadata_user_tags WHERE metadata_id=?`, sourceID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM metadata WHERE id=?`, sourceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM metadata WHERE id=?`, sourceID); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 // Tags 返回条目的用户标签。
-func (s *Store) TagsForMetadata(id int64) ([]model.UserTag, error) {
-	rows, err := s.DB.Query(`SELECT ut.id,ut.name FROM user_tags ut JOIN metadata_user_tags mut ON mut.tag_id=ut.id WHERE mut.metadata_id=? ORDER BY ut.name`, id)
+func (s *Store) TagsForMetadata(ctx context.Context, id int64) ([]model.UserTag, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT ut.id,ut.name FROM user_tags ut JOIN metadata_user_tags mut ON mut.tag_id=ut.id WHERE mut.metadata_id=? ORDER BY ut.name`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -349,23 +349,23 @@ func (s *Store) TagsForMetadata(id int64) ([]model.UserTag, error) {
 }
 
 // SetMetadataTag 挂载或卸载用户标签。
-func (s *Store) SetMetadataTag(metadataID int64, tagName string, attach bool) error {
-	tx, err := s.DB.Begin()
+func (s *Store) SetMetadataTag(ctx context.Context, metadataID int64, tagName string, attach bool) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO user_tags(name) VALUES(?)`, tagName); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO user_tags(name) VALUES(?)`, tagName); err != nil {
 		return err
 	}
 	var tagID int64
-	if err := tx.QueryRow(`SELECT id FROM user_tags WHERE name=?`, tagName).Scan(&tagID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM user_tags WHERE name=?`, tagName).Scan(&tagID); err != nil {
 		return err
 	}
 	if attach {
-		_, err = tx.Exec(`INSERT OR IGNORE INTO metadata_user_tags(metadata_id,tag_id) VALUES(?,?)`, metadataID, tagID)
+		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_user_tags(metadata_id,tag_id) VALUES(?,?)`, metadataID, tagID)
 	} else {
-		_, err = tx.Exec(`DELETE FROM metadata_user_tags WHERE metadata_id=? AND tag_id=?`, metadataID, tagID)
+		_, err = tx.ExecContext(ctx, `DELETE FROM metadata_user_tags WHERE metadata_id=? AND tag_id=?`, metadataID, tagID)
 	}
 	if err != nil {
 		return err
@@ -374,8 +374,8 @@ func (s *Store) SetMetadataTag(metadataID int64, tagName string, attach bool) er
 }
 
 // ListUserTags 返回全部用户标签及挂载数。
-func (s *Store) ListUserTags() ([]map[string]any, error) {
-	rows, err := s.DB.Query(`SELECT ut.id,ut.name,count(mut.metadata_id) FROM user_tags ut
+func (s *Store) ListUserTags(ctx context.Context) ([]map[string]any, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT ut.id,ut.name,count(mut.metadata_id) FROM user_tags ut
 		LEFT JOIN metadata_user_tags mut ON mut.tag_id=ut.id GROUP BY ut.id ORDER BY ut.name`)
 	if err != nil {
 		return nil, err
@@ -394,8 +394,8 @@ func (s *Store) ListUserTags() ([]map[string]any, error) {
 }
 
 // Comments 返回条目评论。
-func (s *Store) Comments(metadataID int64) ([]model.Comment, error) {
-	rows, err := s.DB.Query(`SELECT id,metadata_id,body,created_at,updated_at FROM comments WHERE metadata_id=? ORDER BY created_at`, metadataID)
+func (s *Store) Comments(ctx context.Context, metadataID int64) ([]model.Comment, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,metadata_id,body,created_at,updated_at FROM comments WHERE metadata_id=? ORDER BY created_at`, metadataID)
 	if err != nil {
 		return nil, err
 	}
@@ -412,9 +412,9 @@ func (s *Store) Comments(metadataID int64) ([]model.Comment, error) {
 }
 
 // AddComment 新建评论。
-func (s *Store) AddComment(metadataID int64, body string) (int64, error) {
+func (s *Store) AddComment(ctx context.Context, metadataID int64, body string) (int64, error) {
 	ts := now()
-	res, err := s.DB.Exec(`INSERT INTO comments(metadata_id,body,created_at,updated_at) VALUES(?,?,?,?)`, metadataID, body, ts, ts)
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO comments(metadata_id,body,created_at,updated_at) VALUES(?,?,?,?)`, metadataID, body, ts, ts)
 	if err != nil {
 		return 0, err
 	}
@@ -422,20 +422,20 @@ func (s *Store) AddComment(metadataID int64, body string) (int64, error) {
 }
 
 // UpdateComment 修改评论（正文未变时不刷新时间）。
-func (s *Store) UpdateComment(id int64, body string) error {
+func (s *Store) UpdateComment(ctx context.Context, id int64, body string) error {
 	var current string
-	if err := s.DB.QueryRow(`SELECT body FROM comments WHERE id=?`, id).Scan(&current); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT body FROM comments WHERE id=?`, id).Scan(&current); err != nil {
 		return err
 	}
 	if current == body {
 		return nil
 	}
-	_, err := s.DB.Exec(`UPDATE comments SET body=?,updated_at=? WHERE id=?`, body, now(), id)
+	_, err := s.DB.ExecContext(ctx, `UPDATE comments SET body=?,updated_at=? WHERE id=?`, body, now(), id)
 	return err
 }
 
 // DeleteComment 删除评论。
-func (s *Store) DeleteComment(id int64) error {
-	_, err := s.DB.Exec(`DELETE FROM comments WHERE id=?`, id)
+func (s *Store) DeleteComment(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM comments WHERE id=?`, id)
 	return err
 }

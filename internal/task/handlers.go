@@ -17,7 +17,7 @@ import (
 )
 
 func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {
-	cfg, err := e.store.GetSettings()
+	cfg, err := e.store.GetSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -25,13 +25,13 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 	failures := []string{}
 	var libs []model.Library
 	if id := intField(t.Payload, "library_id"); id > 0 {
-		lib, err := e.store.GetLibrary(id)
+		lib, err := e.store.GetLibrary(ctx, id)
 		if err != nil || lib == nil {
 			return result, fmt.Errorf("媒体库不存在: %d", id)
 		}
 		libs = []model.Library{*lib}
 	} else {
-		libs, err = e.store.ListLibraries()
+		libs, err = e.store.ListLibraries(ctx)
 		if err != nil {
 			return result, err
 		}
@@ -53,12 +53,26 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 			log(fmt.Sprintf("跳过媒体库 %s: 根目录不可读 %s", lib.Name, root))
 			continue
 		}
-		skips := compilePatterns(lib.SkipPatterns)
-		trailer := compilePattern(lib.TrailerPattern)
+		skips := compilePatterns(lib.SkipPatterns, func(err error) {
+			log(fmt.Sprintf("媒体库 %s：%s（该跳过规则失效）", lib.Name, err))
+		})
+		var trailer *regexp.Regexp
+		if tr, trErr := compilePattern(lib.TrailerPattern); trErr != nil {
+			log(fmt.Sprintf("媒体库 %s：%s（预告片规则失效）", lib.Name, trErr))
+		} else {
+			trailer = tr
+		}
 		log(fmt.Sprintf("扫描媒体库: %s", root))
 		present := map[string]bool{}
+		truncated := false
 		err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if ctx.Err() != nil {
+				return ctx.Err() // 停机/超时时及时中断遍历
+			}
 			if walkErr != nil {
+				// 读不到的子树不会进入 present：必须记为「遍历不完整」，
+				// 否则回收逻辑会把仍然存在的文件当成已消失删掉索引。
+				truncated = true
 				return nil
 			}
 			if entry.IsDir() {
@@ -89,7 +103,7 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 				result["skipped"] = result["skipped"].(int) + 1
 				return nil
 			}
-			m, err := e.store.GetMetadataByNumber(info.Number)
+			m, err := e.store.GetMetadataByNumber(ctx, info.Number)
 			if err != nil {
 				return err
 			}
@@ -100,7 +114,7 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 					contentType = parsing.DetectContentType(info.Number, path)
 				}
 				m = &model.Metadata{Number: info.Number, ContentType: contentType}
-				if _, err := e.store.UpsertMetadata(m); err != nil {
+				if _, err := e.store.UpsertMetadata(ctx, m); err != nil {
 					return err
 				}
 			}
@@ -109,7 +123,7 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 				Definition: info.Definition, Mosaic: info.Mosaic,
 				HasSubtitle: info.HasSubtitle, HasSubtitleInName: info.HasSubtitleInName,
 			}
-			if _, err := e.store.UpsertMediaFile(f); err != nil {
+			if _, err := e.store.UpsertMediaFile(ctx, f); err != nil {
 				return err
 			}
 			result["files"] = result["files"].(int) + 1
@@ -117,7 +131,7 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 				result["new"] = result["new"].(int) + 1
 			}
 			if lib.Automation == "scrape" && len(m.Raw) == 0 {
-				if _, err := e.Enqueue("scrape", map[string]any{
+				if _, err := e.Enqueue(ctx, "scrape", map[string]any{
 					"number": info.Number, "media_file_id": f.ID, "content_type": m.ContentType,
 				}, 1, model.NoID()); err != nil {
 					log(fmt.Sprintf("刮削入队失败 %s: %v", info.Number, err))
@@ -132,8 +146,14 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 			log(fmt.Sprintf("媒体库 %s 遍历中断，跳过回收: %v", lib.Name, err))
 			continue
 		}
+		if truncated {
+			failures = append(failures, fmt.Sprintf("%s: 部分目录不可读，已跳过索引回收", lib.Name))
+			log(fmt.Sprintf("媒体库 %s 存在不可读目录，跳过本次索引回收与指纹落盘", lib.Name))
+			scanned++
+			continue
+		}
 		// 目录遍历完整结束后才回收：半途失败时删除索引会误伤仍然存在的文件。
-		rows, err := e.store.ListMediaPathRows(lib.ID)
+		rows, err := e.store.ListMediaPathRows(ctx, lib.ID)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: 读取索引失败 (%v)", lib.Name, err))
 			log(fmt.Sprintf("媒体库 %s 读取索引失败: %v", lib.Name, err))
@@ -151,7 +171,7 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 			stale = append(stale, row.ID)
 		}
 		if len(stale) > 0 {
-			removed, err := e.store.DeleteMediaFiles(stale)
+			removed, err := e.store.DeleteMediaFiles(ctx, stale)
 			if err != nil {
 				failures = append(failures, fmt.Sprintf("%s: 回收索引失败 (%v)", lib.Name, err))
 				log(fmt.Sprintf("媒体库 %s 回收索引失败: %v", lib.Name, err))
@@ -162,7 +182,7 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 		}
 		// 扫描完成后落指纹；下一次计划任务据此判断目录是否真的变动。
 		if sig, err := libraryscan.Signature(root, exts); err == nil {
-			if err := e.store.MarkLibraryChecked(lib.ID, sig); err != nil {
+			if err := e.store.MarkLibraryChecked(ctx, lib.ID, sig); err != nil {
 				log(fmt.Sprintf("保存媒体库 %s 指纹失败: %v", lib.Name, err))
 			}
 		}
@@ -176,18 +196,18 @@ func (e *Engine) handleScan(ctx context.Context, t *model.Task, log func(string)
 }
 
 func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {
-	cfg, err := e.store.GetSettings()
+	cfg, err := e.store.GetSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
 	number := stringField(t.Payload, "number")
 	mediaFileID := intField(t.Payload, "media_file_id")
 	if number == "" && mediaFileID > 0 {
-		f, err := e.store.GetMediaFile(mediaFileID)
+		f, err := e.store.GetMediaFile(ctx, mediaFileID)
 		if err != nil || f == nil {
 			return nil, fmt.Errorf("媒体文件不存在: %d", mediaFileID)
 		}
-		m, err := e.store.GetMetadata(f.MetadataID.ID)
+		m, err := e.store.GetMetadata(ctx, f.MetadataID.ID)
 		if err == nil && m != nil {
 			number = m.Number
 		}
@@ -195,7 +215,7 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 	if number == "" {
 		return nil, fmt.Errorf("刮削任务缺少番号")
 	}
-	m, err := e.store.GetMetadataByNumber(number)
+	m, err := e.store.GetMetadataByNumber(ctx, number)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +248,7 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 			m.Scores["primary"] = preserved
 		}
 	}
-	if _, err := e.store.UpsertMetadata(m); err != nil {
+	if _, err := e.store.UpsertMetadata(ctx, m); err != nil {
 		return nil, err
 	}
 	for _, r := range results {
@@ -255,11 +275,11 @@ func (e *Engine) handleScrape(ctx context.Context, t *model.Task, log func(strin
 		}
 	}
 	if cfg.Scraping.AutoOrganize && mediaFileID > 0 {
-		f, err := e.store.GetMediaFile(mediaFileID)
+		f, err := e.store.GetMediaFile(ctx, mediaFileID)
 		if err == nil && f != nil {
-			lib, err := e.store.GetLibrary(f.LibraryID)
+			lib, err := e.store.GetLibrary(ctx, f.LibraryID)
 			if err == nil && lib != nil && lib.AutoOrganize {
-				if _, err := e.Enqueue("organize", map[string]any{"media_file_id": mediaFileID}, 1, model.SomeID(t.ID)); err != nil {
+				if _, err := e.Enqueue(ctx, "organize", map[string]any{"media_file_id": mediaFileID}, 1, model.SomeID(t.ID)); err != nil {
 					log(fmt.Sprintf("自动整理入队失败: %v", err))
 				}
 			}
@@ -295,11 +315,11 @@ func (e *Engine) handleActorScrape(ctx context.Context, t *model.Task, log func(
 	if id <= 0 {
 		return nil, fmt.Errorf("演员刮削任务缺少 actor_id")
 	}
-	a, err := e.store.GetActor(id)
+	a, err := e.store.GetActor(ctx, id)
 	if err != nil || a == nil {
 		return nil, fmt.Errorf("演员不存在: %d", id)
 	}
-	cfg, err := e.store.GetSettings()
+	cfg, err := e.store.GetSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +394,7 @@ func (e *Engine) handleActorScrape(ctx context.Context, t *model.Task, log func(
 	a.Raw = raw
 	a.FieldSources = sources
 	a.ScrapedAt = time.Now().UTC().Format(time.RFC3339)
-	if err := e.store.UpsertActor(a, fields, sources); err != nil {
+	if err := e.store.UpsertActor(ctx, a, fields, sources); err != nil {
 		return nil, err
 	}
 	if a.PosterURL != "" {
@@ -401,13 +421,13 @@ func (e *Engine) handleFeedFetch(ctx context.Context, t *model.Task, log func(st
 	total := model.JSONMap{"new": 0, "duplicate": 0, "queued": 0, "skipped": 0, "feeds": 0}
 	var feeds []model.Feed
 	if id := intField(t.Payload, "feed_id"); id > 0 {
-		f, err := e.store.GetFeed(id)
+		f, err := e.store.GetFeed(ctx, id)
 		if err != nil || f == nil {
 			return total, fmt.Errorf("订阅源不存在: %d", id)
 		}
 		feeds = []model.Feed{*f}
 	} else {
-		all, err := e.store.ListFeeds()
+		all, err := e.store.ListFeeds(ctx)
 		if err != nil {
 			return total, err
 		}
@@ -418,7 +438,7 @@ func (e *Engine) handleFeedFetch(ctx context.Context, t *model.Task, log func(st
 		}
 	}
 	enqueue := func(number, contentType string) error {
-		_, err := e.Enqueue("scrape", map[string]any{"number": number, "content_type": contentType}, 1, model.NoID())
+		_, err := e.Enqueue(ctx, "scrape", map[string]any{"number": number, "content_type": contentType}, 1, model.NoID())
 		return err
 	}
 	for _, f := range feeds {
@@ -439,21 +459,23 @@ func (e *Engine) handleFeedFetch(ctx context.Context, t *model.Task, log func(st
 }
 
 func (e *Engine) handleCleanup(ctx context.Context, t *model.Task, log func(string)) (model.JSONMap, error) {
-	resources, err := e.store.ListResources()
+	resources, err := e.store.ListResources(ctx)
 	if err != nil {
 		return nil, err
 	}
 	removed := 0
 	for _, r := range resources {
-		used := 0
-		err := e.store.DB.QueryRow(`SELECT count(*) FROM metadata WHERE instr(poster_url,?)>0 OR instr(thumb_url,?)>0 OR instr(fanart,?)>0`, r.URL, r.URL, r.URL).Scan(&used)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		used, err := e.store.CountResourceRefs(ctx, r.URL)
 		if err != nil {
 			return nil, err
 		}
 		if used > 0 {
 			continue
 		}
-		if _, err := e.store.DB.Exec(`DELETE FROM resources WHERE url=?`, r.URL); err != nil {
+		if err := e.store.DeleteResource(ctx, r.URL); err != nil {
 			return nil, err
 		}
 		if err := e.resources.RemoveFile(&r); err != nil {
@@ -464,21 +486,28 @@ func (e *Engine) handleCleanup(ctx context.Context, t *model.Task, log func(stri
 	return model.JSONMap{"removed_resources": removed}, nil
 }
 
-func compilePattern(expr string) *regexp.Regexp {
+func compilePattern(expr string) (*regexp.Regexp, error) {
 	if strings.TrimSpace(expr) == "" {
-		return nil
+		return nil, nil
 	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("非法正则 %q: %w", expr, err)
 	}
-	return re
+	return re, nil
 }
 
-func compilePatterns(exprs []string) []*regexp.Regexp {
+// compilePatterns 编译一组规则；非法正则通过 onErr 如实上报，不再静默忽略，
+// 否则用户的 skip_patterns / trailer_pattern 失效了也没有任何线索。
+func compilePatterns(exprs []string, onErr func(error)) []*regexp.Regexp {
 	out := []*regexp.Regexp{}
 	for _, expr := range exprs {
-		if re := compilePattern(expr); re != nil {
+		re, err := compilePattern(expr)
+		if err != nil {
+			onErr(err)
+			continue
+		}
+		if re != nil {
 			out = append(out, re)
 		}
 	}

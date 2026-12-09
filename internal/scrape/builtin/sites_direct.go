@@ -176,8 +176,7 @@ func registerHeyzo() {
 		cover := ogMeta(body, "og:image")
 		title := ogMeta(body, "og:title")
 		if title == "" {
-			doc, _ := parseHTML(body)
-			if doc != nil {
+			if doc, err := parseHTML(body); err == nil && doc != nil {
 				title = xfirst(doc, `//title/text()`)
 			}
 		}

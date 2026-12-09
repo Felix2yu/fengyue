@@ -20,6 +20,8 @@ import {
   Modal,
   PageToolbar,
   type Tone,
+  Loading,
+  ErrorState,
 } from '../components/ui';
 import { useConfirm } from '../confirm';
 
@@ -61,11 +63,26 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
   const [refresh, setRefresh] = useState(0);
   const [fetching, setFetching] = useState<number | null>(null);
   const confirm = useConfirm();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     api<{ items: Feed[] }>('/api/feeds')
-      .then((res) => setFeeds(res.items))
-      .catch((err: Error) => notify(err.message));
+      .then((res) => {
+        if (cancelled) return;
+        setFeeds(res.items);
+        setLoadError('');
+        setLoading(false);
+      })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setLoadError(err.message);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [refresh, notify]);
 
   const save = async () => {
@@ -137,7 +154,21 @@ export default function FeedsPage({ notify }: { notify: (text: string) => void }
       </PageToolbar>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {feeds.length === 0 ? (
+        {loading && feeds.length === 0 ? (
+          <div className="panel">
+            <Loading />
+          </div>
+        ) : loadError ? (
+          <div className="panel">
+            <ErrorState
+              text={loadError}
+              onRetry={() => {
+                setLoading(true);
+                setRefresh((v) => v + 1);
+              }}
+            />
+          </div>
+        ) : feeds.length === 0 ? (
           <div className="panel">
             <Empty text="还没有订阅源，添加一个 RSS / Atom 地址开始发现" icon={<Rss size={20} />} />
           </div>

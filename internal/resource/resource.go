@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,7 +27,9 @@ type Store struct {
 
 func New(st *store.Store, dataDir string) *Store {
 	dir := filepath.Join(dataDir, "resources")
-	_ = os.MkdirAll(dir, 0o755)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("创建资源目录失败: %v", err)
+	}
 	return &Store{store: st, dir: dir, client: &http.Client{Timeout: 30 * time.Second}}
 }
 
@@ -48,7 +51,7 @@ func (s *Store) acquire(ctx context.Context, rawURL string, imageOnly bool) (*mo
 	if strings.HasPrefix(rawURL, "derived:") {
 		return nil, fmt.Errorf("派生资源暂不支持: %s", rawURL)
 	}
-	if existing, err := s.store.GetResource(rawURL); err != nil {
+	if existing, err := s.store.GetResource(ctx, rawURL); err != nil {
 		return nil, err
 	} else if existing != nil {
 		if imageOnly && !strings.HasPrefix(existing.MimeType, "image/") {
@@ -100,7 +103,7 @@ func (s *Store) acquire(ctx context.Context, rawURL string, imageOnly bool) (*mo
 		URL: rawURL, FilePath: rel, MimeType: mimeType,
 		ContentHash: hash, Meta: model.JSONMap{},
 	}
-	if err := s.store.SaveResource(r); err != nil {
+	if err := s.store.SaveResource(ctx, r); err != nil {
 		return nil, err
 	}
 	return r, nil

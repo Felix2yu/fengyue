@@ -2,8 +2,10 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,7 +25,7 @@ type Store struct {
 }
 
 // Open 打开（必要时创建）数据库并执行幂等迁移。
-func Open(dataDir string) (*Store, error) {
+func Open(ctx context.Context, dataDir string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("创建数据目录失败: %w", err)
 	}
@@ -36,21 +38,20 @@ func Open(dataDir string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	s := &Store{DB: db, DataDir: dataDir, DBPath: dbPath}
-	if err := s.migrate(); err != nil {
-		_ = db.Close()
-		return nil, err
+	if err := s.migrate(ctx); err != nil {
+		return nil, errors.Join(err, db.Close())
 	}
 	return s, nil
 }
 
 func (s *Store) Close() error { return s.DB.Close() }
 
-func (s *Store) migrate() error {
-	if _, err := s.DB.Exec(schema); err != nil {
+func (s *Store) migrate(ctx context.Context) error {
+	if _, err := s.DB.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("数据库迁移失败: %w", err)
 	}
 	// CREATE TABLE IF NOT EXISTS 不会给既有库补列，按列信息幂等升级。
-	rows, err := s.DB.Query(`PRAGMA table_info(libraries)`)
+	rows, err := s.DB.QueryContext(ctx, `PRAGMA table_info(libraries)`)
 	if err != nil {
 		return fmt.Errorf("检查 libraries 表结构失败: %w", err)
 	}
@@ -60,8 +61,7 @@ func (s *Store) migrate() error {
 		var name, typ string
 		var dflt any
 		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("读取 libraries 表结构失败: %w", err)
+			return errors.Join(fmt.Errorf("读取 libraries 表结构失败: %w", err), rows.Close())
 		}
 		if name == "target_root" {
 			hasTargetRoot = true
@@ -71,7 +71,7 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("关闭 libraries 表结构查询失败: %w", err)
 	}
 	if !hasTargetRoot {
-		if _, err := s.DB.Exec(`ALTER TABLE libraries ADD COLUMN target_root TEXT NOT NULL DEFAULT ''`); err != nil {
+		if _, err := s.DB.ExecContext(ctx, `ALTER TABLE libraries ADD COLUMN target_root TEXT NOT NULL DEFAULT ''`); err != nil {
 			return fmt.Errorf("迁移整理目标位置失败: %w", err)
 		}
 	}
@@ -281,9 +281,9 @@ func nowNano() string {
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // GetSettings 读取热配置。
-func (s *Store) GetSettings() (config.Settings, error) {
+func (s *Store) GetSettings(ctx context.Context) (config.Settings, error) {
 	var raw string
-	err := s.DB.QueryRow(`SELECT value FROM settings WHERE key='hot'`).Scan(&raw)
+	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='hot'`).Scan(&raw)
 	if err == sql.ErrNoRows {
 		return config.DefaultSettings(), nil
 	}
@@ -294,19 +294,19 @@ func (s *Store) GetSettings() (config.Settings, error) {
 }
 
 // SaveSettings 整体保存热配置。
-func (s *Store) SaveSettings(cfg config.Settings) error {
+func (s *Store) SaveSettings(ctx context.Context, cfg config.Settings) error {
 	cfg.Normalize()
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("序列化热配置失败: %w", err)
 	}
-	_, err = s.DB.Exec(`INSERT INTO settings(key,value) VALUES('hot',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(b))
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES('hot',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(b))
 	return err
 }
 
 // PatchSettings 只合并顶层键，未知键保留。
-func (s *Store) PatchSettings(patch map[string]any) (config.Settings, error) {
-	cfg, err := s.GetSettings()
+func (s *Store) PatchSettings(ctx context.Context, patch map[string]any) (config.Settings, error) {
+	cfg, err := s.GetSettings(ctx)
 	if err != nil {
 		return cfg, err
 	}
@@ -329,5 +329,5 @@ func (s *Store) PatchSettings(patch map[string]any) (config.Settings, error) {
 	if err != nil {
 		return cfg, err
 	}
-	return cfg, s.SaveSettings(cfg)
+	return cfg, s.SaveSettings(ctx, cfg)
 }

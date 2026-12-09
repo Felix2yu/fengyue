@@ -42,6 +42,8 @@ import {
   SearchField,
   SectionTitle,
   type Tone,
+  Loading,
+  ErrorState,
 } from '../components/ui';
 import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
@@ -160,6 +162,8 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const [mergeRescrape, setMergeRescrape] = useState(false);
   const confirm = useConfirm();
   const limit = 24;
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const closeDetail = useCallback(() => {
     setSelected(null);
@@ -169,6 +173,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const timer = setTimeout(() => {
       api<Page<Metadata>>(
         `/api/metadata${query({
@@ -189,12 +194,24 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
         })}`,
       )
         .then((res) => {
+          if (cancelled) return;
           setItems(res.items);
           setTotal(res.total);
+          setLoadError('');
+          setLoading(false);
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (cancelled) return;
+          // 错误进常驻错误态（带重试），不再只弹几秒就消失的 toast。
+          setLoadError(err.message);
+          setLoading(false);
+        });
     }, 160);
-    return () => clearTimeout(timer);
+    return () => {
+      // 依赖变化/卸载时废弃在途响应，慢请求不会覆盖新数据（竞态防护）。
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [
     search,
     number,
@@ -239,7 +256,10 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
     };
   }, [selected, refresh, notify, closeDetail]);
 
-  const reload = () => setRefresh((v) => v + 1);
+  const reload = () => {
+    setLoading(true);
+    setRefresh((v) => v + 1);
+  };
 
   const enqueue = async (path: string, body: unknown, message: string) => {
     try {
@@ -443,6 +463,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             setOffset(0);
           }}
           placeholder="精确番号"
+          aria-label="精确番号"
           className="w-full sm:w-28"
         />
         <input
@@ -452,6 +473,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             setOffset(0);
           }}
           placeholder="演员"
+          aria-label="演员"
           className="w-full sm:w-24"
         />
         <input
@@ -461,10 +483,12 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             setOffset(0);
           }}
           placeholder="标签"
+          aria-label="标签"
           className="w-full sm:w-24"
         />
         <select
           value={contentType}
+          aria-label="内容类型"
           onChange={(e) => {
             setContentType(e.target.value);
             setOffset(0);
@@ -479,6 +503,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
         </select>
         <select
           value={favorite}
+          aria-label="收藏状态"
           onChange={(e) => {
             setFavorite(e.target.value);
             setOffset(0);
@@ -502,7 +527,12 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
           >
             <Check size={12} /> {selectMode ? '退出多选' : '多选'}
           </Button>
-          <select value={sort} onChange={(e) => setSort(e.target.value)} className="w-full sm:w-28">
+          <select
+            value={sort}
+            aria-label="排序字段"
+            onChange={(e) => setSort(e.target.value)}
+            className="w-full sm:w-28"
+          >
             <option value="updated_at">更新时间</option>
             <option value="release_date">发行日期</option>
             <option value="number">番号</option>
@@ -542,7 +572,11 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
       </PageToolbar>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <Loading />
+        ) : loadError ? (
+          <ErrorState text={loadError} onRetry={reload} />
+        ) : items.length === 0 ? (
           <Empty text="没有匹配的条目" icon={<Clapperboard size={18} />} />
         ) : grid ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-7">
@@ -635,7 +669,15 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                 {items.map((item) => (
                   <tr
                     key={item.id}
+                    tabIndex={0}
+                    aria-label={`查看 ${item.number} 详情`}
                     onClick={() => (selectMode ? togglePick(item.id) : setSelected(item.id))}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' && e.key !== ' ') return;
+                      e.preventDefault();
+                      if (selectMode) togglePick(item.id);
+                      else setSelected(item.id);
+                    }}
                     className={`cursor-pointer ${picked.has(item.id) ? 'is-selected' : ''}`}
                   >
                     {selectMode && (
@@ -866,6 +908,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                     setNewTag('');
                   }}
                   placeholder="+ 标签"
+                  aria-label="新标签"
                   className="w-24 px-2 py-1 text-[11px]"
                 />
                 <button
@@ -1075,6 +1118,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
             <div className="flex gap-1.5">
               <input
                 value={comment}
+                aria-label="评论内容"
                 onChange={(e) => setComment(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) {

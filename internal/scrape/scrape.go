@@ -79,32 +79,40 @@ type templateData struct {
 
 // FetchAll 并发请求所有命中来源，按配置顺序返回结果。
 func (s *Service) FetchAll(ctx context.Context, number, contentType string, useCache bool, cached model.RawMap) []Result {
-	cfg, err := s.store.GetSettings()
+	cfg, err := s.store.GetSettings(ctx)
 	if err != nil {
 		return []Result{{Err: err}}
 	}
 	data := templateData{Number: number, ContentType: contentType, TimeoutSec: cfg.Scraping.TimeoutSec}
+	type job struct {
+		idx int
+		src config.Source
+	}
 	results := make([]Result, 0, len(cfg.Sources))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, cfg.Scraping.Concurrency)
+	jobs := make([]job, 0, len(cfg.Sources))
 	for _, src := range cfg.Sources {
-		src := src
 		if !src.Enabled || !matchesType(src, contentType) || (useCache && hasCached(cached, src.ID)) {
 			continue
 		}
 		results = append(results, Result{SiteID: src.ID, Used: true})
-		idx := len(results) - 1
+		jobs = append(jobs, job{idx: len(results) - 1, src: src})
+	}
+	// results 在起 goroutine 前建完：worker 只写各自下标，不再与 append 交错，
+	// 消除对切片头的未同步读写（go test -race 的窗口问题）。
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, cfg.Scraping.Concurrency)
+	for _, j := range jobs {
 		wg.Add(1)
-		go func() {
+		go func(j job) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			fields, err := s.fetchOne(ctx, src, data)
+			fields, err := s.fetchOne(ctx, j.src, data)
 			mu.Lock()
-			results[idx].Fields, results[idx].Err = fields, err
+			results[j.idx].Fields, results[j.idx].Err = fields, err
 			mu.Unlock()
-		}()
+		}(j)
 	}
 	wg.Wait()
 	return results
@@ -113,7 +121,7 @@ func (s *Service) FetchAll(ctx context.Context, number, contentType string, useC
 // FetchActor 从配置了 actor 内容类型的 file / http 来源抓取演员资料。
 // 内置影片站点没有演员详情路由，这里跳过；字段优先级沿用配置的 field_priority。
 func (s *Service) FetchActor(ctx context.Context, name string) []Result {
-	cfg, err := s.store.GetSettings()
+	cfg, err := s.store.GetSettings(ctx)
 	if err != nil {
 		return []Result{{Err: err}}
 	}
@@ -150,10 +158,14 @@ func (s *Service) fetchActorOne(ctx context.Context, src config.Source, data tem
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(s.dataDir, dir)
 		}
-		for _, candidate := range []string{
-			filepath.Join(dir, "actor-"+data.Actor+".json"),
-			filepath.Join(dir, strings.ToLower("actor-"+data.Actor)+".json"),
+		for _, name := range []string{
+			"actor-" + data.Actor + ".json",
+			strings.ToLower("actor-"+data.Actor) + ".json",
 		} {
+			candidate, err := joinSourceFile(dir, name)
+			if err != nil {
+				return nil, fmt.Errorf("来源 %s: %w", src.ID, err)
+			}
 			if body, err := os.ReadFile(candidate); err == nil {
 				return mapFields(src.Fields, body)
 			}
@@ -227,6 +239,20 @@ func matchesType(src config.Source, contentType string) bool {
 	return false
 }
 
+// joinSourceFile 把来源文件名限定在来源目录内：名字不允许带路径分隔符，
+// 拼接清理后再验证父目录，防止番号/演员名（都可能来自外部输入）拼出
+// ../ 型路径，读到 sources 目录之外的任意文件。
+func joinSourceFile(dir, name string) (string, error) {
+	if name == "" || strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("非法的来源文件名: %q", name)
+	}
+	p := filepath.Join(dir, name)
+	if filepath.Dir(p) != filepath.Clean(dir) {
+		return "", fmt.Errorf("来源文件名越界: %q", name)
+	}
+	return p, nil
+}
+
 func (s *Service) fetchOne(ctx context.Context, src config.Source, data templateData) (map[string]any, error) {
 	var body []byte
 	switch src.Type {
@@ -238,9 +264,13 @@ func (s *Service) fetchOne(ctx context.Context, src config.Source, data template
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(s.dataDir, dir)
 		}
-		candidates := []string{
-			filepath.Join(dir, data.Number+".json"),
-			filepath.Join(dir, strings.ToLower(data.Number)+".json"),
+		candidates := make([]string, 0, 2)
+		for _, name := range []string{data.Number + ".json", strings.ToLower(data.Number) + ".json"} {
+			p, err := joinSourceFile(dir, name)
+			if err != nil {
+				return nil, fmt.Errorf("来源 %s: %w", src.ID, err)
+			}
+			candidates = append(candidates, p)
 		}
 		var err error
 		for _, p := range candidates {

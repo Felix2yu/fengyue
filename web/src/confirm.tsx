@@ -18,8 +18,10 @@ export interface ConfirmOptions {
 export function useConfirm() {
   const [options, setOptions] = useState<ConfirmOptions | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   const ask = useCallback((next: ConfirmOptions) => {
+    setError('');
     setOptions(next);
   }, []);
 
@@ -28,11 +30,17 @@ export function useConfirm() {
   }, [busy]);
 
   const element = options ? (
-    <Overlay onClose={close}>
+    <Overlay onClose={close} ariaLabel={options.title}>
       <div className="px-5 pt-4 pb-2">
         <h2 className="text-[14px] font-semibold text-ink">{options.title}</h2>
         {options.description && (
           <div className="mt-2 text-[12.5px] leading-6 text-ink-soft">{options.description}</div>
+        )}
+        {/* action 抛错时就地显示，不再吞成未处理的 Promise 静默失败。 */}
+        {error && (
+          <div role="alert" className="mt-2 text-[12px] leading-5 text-rose-ink">
+            {error}
+          </div>
         )}
       </div>
       <div className="flex justify-end gap-2 border-t border-line bg-canvas/40 px-5 py-3">
@@ -45,9 +53,12 @@ export function useConfirm() {
           onClick={() => {
             void (async () => {
               setBusy(true);
+              setError('');
               try {
                 await options.action();
                 setOptions(null);
+              } catch (err) {
+                setError((err as Error).message || '操作失败，请重试');
               } finally {
                 setBusy(false);
               }

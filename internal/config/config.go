@@ -65,6 +65,9 @@ type Settings struct {
 	DefaultTemplates map[string]string   `json:"default_templates"`
 }
 
+// MaxWorkerConcurrency 限制 worker 并发上限，防止误配置拉起海量 goroutine。
+const MaxWorkerConcurrency = 64
+
 // DefaultSettings 返回带内置本地文件来源的默认热配置。
 func DefaultSettings() Settings {
 	return Settings{
@@ -191,6 +194,9 @@ func (s *Settings) Normalize() {
 	}
 	if s.Worker.Concurrency < 1 {
 		s.Worker.Concurrency = 2
+	}
+	if s.Worker.Concurrency > MaxWorkerConcurrency {
+		s.Worker.Concurrency = MaxWorkerConcurrency
 	}
 	if s.Worker.PollMS < 50 {
 		s.Worker.PollMS = 300

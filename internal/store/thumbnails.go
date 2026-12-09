@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -20,9 +21,9 @@ type Thumbnail struct {
 	CreatedAt  string `json:"created_at"`
 }
 
-func (s *Store) GetThumbnail(metadataID int64) (*Thumbnail, error) {
+func (s *Store) GetThumbnail(ctx context.Context, metadataID int64) (*Thumbnail, error) {
 	var th Thumbnail
-	err := s.DB.QueryRow(`SELECT metadata_id,source_key,file_path,mime_type,width,height,created_at
+	err := s.DB.QueryRowContext(ctx, `SELECT metadata_id,source_key,file_path,mime_type,width,height,created_at
 		FROM thumbnails WHERE metadata_id=?`, metadataID).Scan(
 		&th.MetadataID, &th.SourceKey, &th.FilePath, &th.MimeType, &th.Width, &th.Height, &th.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -31,11 +32,11 @@ func (s *Store) GetThumbnail(metadataID int64) (*Thumbnail, error) {
 	return &th, err
 }
 
-func (s *Store) SaveThumbnail(th *Thumbnail) error {
+func (s *Store) SaveThumbnail(ctx context.Context, th *Thumbnail) error {
 	if th.CreatedAt == "" {
 		th.CreatedAt = now()
 	}
-	_, err := s.DB.Exec(`INSERT INTO thumbnails(metadata_id,source_key,file_path,mime_type,width,height,created_at)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO thumbnails(metadata_id,source_key,file_path,mime_type,width,height,created_at)
 		VALUES(?,?,?,?,?,?,?) ON CONFLICT(metadata_id) DO UPDATE SET source_key=excluded.source_key,
 		file_path=excluded.file_path,mime_type=excluded.mime_type,width=excluded.width,
 		height=excluded.height,created_at=excluded.created_at`,
@@ -43,8 +44,8 @@ func (s *Store) SaveThumbnail(th *Thumbnail) error {
 	return err
 }
 
-func (s *Store) DeleteThumbnail(metadataID int64) error {
-	_, err := s.DB.Exec(`DELETE FROM thumbnails WHERE metadata_id=?`, metadataID)
+func (s *Store) DeleteThumbnail(ctx context.Context, metadataID int64) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM thumbnails WHERE metadata_id=?`, metadataID)
 	return err
 }
 
@@ -56,9 +57,9 @@ type LibraryScanState struct {
 	LastCheckAt    string `json:"last_check_at"`
 }
 
-func (s *Store) GetLibraryScanState(libraryID int64) (*LibraryScanState, error) {
+func (s *Store) GetLibraryScanState(ctx context.Context, libraryID int64) (*LibraryScanState, error) {
 	var st LibraryScanState
-	err := s.DB.QueryRow(`SELECT library_id,signature,last_activity_at,last_check_at
+	err := s.DB.QueryRowContext(ctx, `SELECT library_id,signature,last_activity_at,last_check_at
 		FROM library_scan_state WHERE library_id=?`, libraryID).Scan(
 		&st.LibraryID, &st.Signature, &st.LastActivityAt, &st.LastCheckAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -67,8 +68,8 @@ func (s *Store) GetLibraryScanState(libraryID int64) (*LibraryScanState, error) 
 	return &st, err
 }
 
-func (s *Store) SaveLibraryScanState(st *LibraryScanState) error {
-	_, err := s.DB.Exec(`INSERT INTO library_scan_state(library_id,signature,last_activity_at,last_check_at)
+func (s *Store) SaveLibraryScanState(ctx context.Context, st *LibraryScanState) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO library_scan_state(library_id,signature,last_activity_at,last_check_at)
 		VALUES(?,?,?,?) ON CONFLICT(library_id) DO UPDATE SET signature=excluded.signature,
 		last_activity_at=excluded.last_activity_at,last_check_at=excluded.last_check_at`,
 		st.LibraryID, st.Signature, st.LastActivityAt, st.LastCheckAt)
@@ -77,8 +78,8 @@ func (s *Store) SaveLibraryScanState(st *LibraryScanState) error {
 
 // MarkLibraryActivity 只在应用确实访问了媒体库磁盘时调用；定时器不得调用它，
 // 否则休眠盘仍会被定时唤醒。
-func (s *Store) MarkLibraryChecked(libraryID int64, signature string) error {
-	st, err := s.GetLibraryScanState(libraryID)
+func (s *Store) MarkLibraryChecked(ctx context.Context, libraryID int64, signature string) error {
+	st, err := s.GetLibraryScanState(ctx, libraryID)
 	if err != nil {
 		return err
 	}
@@ -86,21 +87,21 @@ func (s *Store) MarkLibraryChecked(libraryID int64, signature string) error {
 	if signature != "" {
 		st.Signature = signature
 	}
-	return s.SaveLibraryScanState(st)
+	return s.SaveLibraryScanState(ctx, st)
 }
 
-func (s *Store) MarkLibraryActivity(libraryID int64) error {
-	st, err := s.GetLibraryScanState(libraryID)
+func (s *Store) MarkLibraryActivity(ctx context.Context, libraryID int64) error {
+	st, err := s.GetLibraryScanState(ctx, libraryID)
 	if err != nil {
 		return err
 	}
 	st.LastActivityAt = nowNano()
-	return s.SaveLibraryScanState(st)
+	return s.SaveLibraryScanState(ctx, st)
 }
 
 // LibrariesForPath 返回根目录包含给定路径的媒体库，用于把文件浏览等磁盘访问标记为活动。
-func (s *Store) LibrariesForPath(path string) ([]model.Library, error) {
-	libs, err := s.ListLibraries()
+func (s *Store) LibrariesForPath(ctx context.Context, path string) ([]model.Library, error) {
+	libs, err := s.ListLibraries(ctx)
 	if err != nil {
 		return nil, err
 	}

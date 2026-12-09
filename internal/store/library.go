@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -24,10 +25,10 @@ func scanLibrary(row scanner) (*model.Library, error) {
 	return &l, nil
 }
 
-func (s *Store) CreateLibrary(l *model.Library) (int64, error) {
+func (s *Store) CreateLibrary(ctx context.Context, l *model.Library) (int64, error) {
 	ts := now()
 	l.CreatedAt, l.UpdatedAt = ts, ts
-	res, err := s.DB.Exec(`INSERT INTO libraries(name,root_path,target_root,templates,move_mode,automation,auto_organize,
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO libraries(name,root_path,target_root,templates,move_mode,automation,auto_organize,
 		write_nfo,copy_resources,skip_patterns,trailer_pattern,min_file_size,subtitle_extensions,created_at,updated_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, l.Name, l.RootPath, l.TargetRoot, l.Templates, l.MoveMode, l.Automation,
 		boolInt(l.AutoOrganize), boolInt(l.WriteNFO), boolInt(l.CopyResources), l.SkipPatterns,
@@ -38,12 +39,12 @@ func (s *Store) CreateLibrary(l *model.Library) (int64, error) {
 	return res.LastInsertId()
 }
 
-func (s *Store) GetLibrary(id int64) (*model.Library, error) {
-	return scanLibrary(s.DB.QueryRow(`SELECT `+libraryCols+` FROM libraries WHERE id=?`, id))
+func (s *Store) GetLibrary(ctx context.Context, id int64) (*model.Library, error) {
+	return scanLibrary(s.DB.QueryRowContext(ctx, `SELECT `+libraryCols+` FROM libraries WHERE id=?`, id))
 }
 
-func (s *Store) ListLibraries() ([]model.Library, error) {
-	rows, err := s.DB.Query(`SELECT ` + libraryCols + `,
+func (s *Store) ListLibraries(ctx context.Context) ([]model.Library, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+libraryCols+`,
 		(SELECT count(*) FROM media_files mf WHERE mf.library_id=libraries.id),
 		(SELECT count(DISTINCT mf.metadata_id) FROM media_files mf
 			WHERE mf.library_id=libraries.id AND mf.metadata_id IS NOT NULL)
@@ -68,9 +69,9 @@ func (s *Store) ListLibraries() ([]model.Library, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateLibrary(l *model.Library) error {
+func (s *Store) UpdateLibrary(ctx context.Context, l *model.Library) error {
 	l.UpdatedAt = now()
-	_, err := s.DB.Exec(`UPDATE libraries SET name=?,root_path=?,target_root=?,templates=?,move_mode=?,automation=?,
+	_, err := s.DB.ExecContext(ctx, `UPDATE libraries SET name=?,root_path=?,target_root=?,templates=?,move_mode=?,automation=?,
 		auto_organize=?,write_nfo=?,copy_resources=?,skip_patterns=?,trailer_pattern=?,min_file_size=?,
 		subtitle_extensions=?,updated_at=? WHERE id=?`, l.Name, l.RootPath, l.TargetRoot, l.Templates, l.MoveMode,
 		l.Automation, boolInt(l.AutoOrganize), boolInt(l.WriteNFO), boolInt(l.CopyResources),
@@ -78,8 +79,8 @@ func (s *Store) UpdateLibrary(l *model.Library) error {
 	return err
 }
 
-func (s *Store) DeleteLibrary(id int64) error {
-	_, err := s.DB.Exec(`DELETE FROM libraries WHERE id=?`, id)
+func (s *Store) DeleteLibrary(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM libraries WHERE id=?`, id)
 	return err
 }
 
@@ -106,16 +107,16 @@ func scanMedia(row scanner) (*model.MediaFile, error) {
 	return &f, nil
 }
 
-func (s *Store) GetMediaFile(id int64) (*model.MediaFile, error) {
-	f, err := scanMedia(s.DB.QueryRow(mediaSelect+` WHERE mf.id=?`, id))
+func (s *Store) GetMediaFile(ctx context.Context, id int64) (*model.MediaFile, error) {
+	f, err := scanMedia(s.DB.QueryRowContext(ctx, mediaSelect+` WHERE mf.id=?`, id))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	return f, err
 }
 
-func (s *Store) GetMediaFileByPath(path string) (*model.MediaFile, error) {
-	f, err := scanMedia(s.DB.QueryRow(mediaSelect+` WHERE mf.path=?`, path))
+func (s *Store) GetMediaFileByPath(ctx context.Context, path string) (*model.MediaFile, error) {
+	f, err := scanMedia(s.DB.QueryRowContext(ctx, mediaSelect+` WHERE mf.path=?`, path))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -123,20 +124,20 @@ func (s *Store) GetMediaFileByPath(path string) (*model.MediaFile, error) {
 }
 
 // UpsertMediaFile 登记或刷新文件索引。归属库在入库时确定一次，不随后续扫描改写。
-func (s *Store) UpsertMediaFile(f *model.MediaFile) (int64, error) {
+func (s *Store) UpsertMediaFile(ctx context.Context, f *model.MediaFile) (int64, error) {
 	ts := now()
-	if existing, err := s.GetMediaFileByPath(f.Path); err == nil && existing != nil {
+	if existing, err := s.GetMediaFileByPath(ctx, f.Path); err == nil && existing != nil {
 		f.ID = existing.ID
 		f.LibraryID = existing.LibraryID
 		f.CreatedAt = existing.CreatedAt
 		f.UpdatedAt = ts
-		_, err := s.DB.Exec(`UPDATE media_files SET metadata_id=?,size=?,definition=?,mosaic=?,
+		_, err := s.DB.ExecContext(ctx, `UPDATE media_files SET metadata_id=?,size=?,definition=?,mosaic=?,
 			has_subtitle=?,has_subtitle_in_name=?,updated_at=? WHERE id=?`, f.MetadataID, f.Size,
 			f.Definition, f.Mosaic, boolInt(f.HasSubtitle), boolInt(f.HasSubtitleInName), ts, f.ID)
 		return f.ID, err
 	}
 	f.CreatedAt, f.UpdatedAt = ts, ts
-	res, err := s.DB.Exec(`INSERT INTO media_files(path,library_id,metadata_id,size,definition,mosaic,
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO media_files(path,library_id,metadata_id,size,definition,mosaic,
 		has_subtitle,has_subtitle_in_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		f.Path, f.LibraryID, f.MetadataID, f.Size, f.Definition, f.Mosaic,
 		boolInt(f.HasSubtitle), boolInt(f.HasSubtitleInName), ts, ts)
@@ -160,7 +161,7 @@ type MediaFilter struct {
 	Order       string
 }
 
-func (s *Store) ListMediaFiles(f MediaFilter) ([]model.MediaFile, int, error) {
+func (s *Store) ListMediaFiles(ctx context.Context, f MediaFilter) ([]model.MediaFile, int, error) {
 	where := []string{"1=1"}
 	args := []any{}
 	if f.LibraryID > 0 {
@@ -195,7 +196,7 @@ func (s *Store) ListMediaFiles(f MediaFilter) ([]model.MediaFile, int, error) {
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM media_files mf LEFT JOIN metadata m ON m.id=mf.metadata_id WHERE `+cond, args...).Scan(&total); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM media_files mf LEFT JOIN metadata m ON m.id=mf.metadata_id WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	limit, offset := f.Limit, f.Offset
@@ -214,7 +215,7 @@ func (s *Store) ListMediaFiles(f MediaFilter) ([]model.MediaFile, int, error) {
 	if strings.EqualFold(f.Order, "asc") {
 		dir = "ASC"
 	}
-	rows, err := s.DB.Query(mediaSelect+` WHERE `+cond+` ORDER BY `+col+` `+dir+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	rows, err := s.DB.QueryContext(ctx, mediaSelect+` WHERE `+cond+` ORDER BY `+col+` `+dir+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -230,7 +231,7 @@ func (s *Store) ListMediaFiles(f MediaFilter) ([]model.MediaFile, int, error) {
 	return items, total, rows.Err()
 }
 
-func (s *Store) DeleteMediaFiles(ids []int64) (int, error) {
+func (s *Store) DeleteMediaFiles(ctx context.Context, ids []int64) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -239,7 +240,7 @@ func (s *Store) DeleteMediaFiles(ids []int64) (int, error) {
 	for i, id := range ids {
 		args[i] = id
 	}
-	res, err := s.DB.Exec(q, args...)
+	res, err := s.DB.ExecContext(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -247,13 +248,13 @@ func (s *Store) DeleteMediaFiles(ids []int64) (int, error) {
 	return int(n), err
 }
 
-func (s *Store) UpdateMediaPath(id int64, path string) error {
-	_, err := s.DB.Exec(`UPDATE media_files SET path=?,updated_at=? WHERE id=?`, path, now(), id)
+func (s *Store) UpdateMediaPath(ctx context.Context, id int64, path string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE media_files SET path=?,updated_at=? WHERE id=?`, path, now(), id)
 	return err
 }
 
-func (s *Store) MetadataIDsForLibrary(libraryID int64) ([]int64, error) {
-	rows, err := s.DB.Query(`SELECT DISTINCT metadata_id FROM media_files WHERE library_id=? AND metadata_id IS NOT NULL`, libraryID)
+func (s *Store) MetadataIDsForLibrary(ctx context.Context, libraryID int64) ([]int64, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT metadata_id FROM media_files WHERE library_id=? AND metadata_id IS NOT NULL`, libraryID)
 	if err != nil {
 		return nil, err
 	}
@@ -276,8 +277,8 @@ type MediaPathRow struct {
 }
 
 // ListMediaPathRows 返回某库已登记的文件路径，供扫描比对磁盘现状。
-func (s *Store) ListMediaPathRows(libraryID int64) ([]MediaPathRow, error) {
-	rows, err := s.DB.Query(`SELECT id,path FROM media_files WHERE library_id=?`, libraryID)
+func (s *Store) ListMediaPathRows(ctx context.Context, libraryID int64) ([]MediaPathRow, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,path FROM media_files WHERE library_id=?`, libraryID)
 	if err != nil {
 		return nil, err
 	}
@@ -294,22 +295,22 @@ func (s *Store) ListMediaPathRows(libraryID int64) ([]MediaPathRow, error) {
 }
 
 // DetachMediaMetadata 解除文件与条目的绑定，条目本身保留。
-func (s *Store) DetachMediaMetadata(id int64) error {
-	_, err := s.DB.Exec(`UPDATE media_files SET metadata_id=NULL,updated_at=? WHERE id=?`, now(), id)
+func (s *Store) DetachMediaMetadata(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE media_files SET metadata_id=NULL,updated_at=? WHERE id=?`, now(), id)
 	return err
 }
 
 // CountLibraryMediaFiles 统计库里已登记的文件数，用于删除前的告知。
-func (s *Store) CountLibraryMediaFiles(libraryID int64) (int, error) {
+func (s *Store) CountLibraryMediaFiles(ctx context.Context, libraryID int64) (int, error) {
 	var n int
-	err := s.DB.QueryRow(`SELECT count(*) FROM media_files WHERE library_id=?`, libraryID).Scan(&n)
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM media_files WHERE library_id=?`, libraryID).Scan(&n)
 	return n, err
 }
 
 // CountOrphanMetadata 统计没有任何文件挂载的条目数。
-func (s *Store) CountOrphanMetadata() (int, error) {
+func (s *Store) CountOrphanMetadata(ctx context.Context) (int, error) {
 	var n int
-	err := s.DB.QueryRow(`SELECT count(*) FROM metadata m WHERE NOT EXISTS(
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM metadata m WHERE NOT EXISTS(
 		SELECT 1 FROM media_files mf WHERE mf.metadata_id=m.id)`).Scan(&n)
 	return n, err
 }

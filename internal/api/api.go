@@ -9,12 +9,14 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Felix2yu/fengyue/internal/config"
@@ -35,6 +37,52 @@ type Server struct {
 	imageToken string
 	mux        *http.ServeMux
 	static     fs.FS
+	loginGate  *loginGate
+}
+
+// loginGate 限制同一来源 IP 的登录失败频率，防止短 token 被在线爆破。
+type loginGate struct {
+	mu       sync.Mutex
+	failures map[string][]time.Time
+}
+
+const (
+	loginWindow  = 5 * time.Minute
+	loginMaxFail = 10
+)
+
+func newLoginGate() *loginGate { return &loginGate{failures: map[string][]time.Time{}} }
+
+func (g *loginGate) allow(ip string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	kept := g.failures[ip][:0]
+	for _, t := range g.failures[ip] {
+		if now.Sub(t) < loginWindow {
+			kept = append(kept, t)
+		}
+	}
+	g.failures[ip] = kept
+	return len(kept) < loginMaxFail
+}
+
+func (g *loginGate) fail(ip string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failures[ip] = append(g.failures[ip], time.Now())
+}
+
+func clientIP(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+// loginAllowed 判断当前来源 IP 是否还能尝试登录；handleLogin 在校验前调用。
+func (s *Server) loginAllowed(r *http.Request) bool {
+	return s.loginGate.allow(clientIP(r))
 }
 
 func New(cfg config.Config, st *store.Store, engine *task.Engine) (*Server, error) {
@@ -43,6 +91,7 @@ func New(cfg config.Config, st *store.Store, engine *task.Engine) (*Server, erro
 		resources:  resource.New(st, cfg.DataDir),
 		thumbnails: thumbnail.New(st, cfg.DataDir),
 		mux:        http.NewServeMux(),
+		loginGate:  newLoginGate(),
 	}
 	var err error
 	s.token, err = credential(cfg.Token, filepath.Join(cfg.DataDir, "token"), "API")
@@ -70,7 +119,7 @@ func credential(configured, path, name string) (string, error) {
 	case "":
 		if b, err := os.ReadFile(path); err == nil {
 			if token := strings.TrimSpace(string(b)); token != "" {
-				log.Printf("%s token: %s", name, token)
+				log.Printf("%s token 已从 %s 载入", name, path)
 				return token, nil
 			}
 		}
@@ -82,29 +131,49 @@ func credential(configured, path, name string) (string, error) {
 		if err := os.WriteFile(path, []byte(token+"\n"), 0o600); err != nil {
 			return "", fmt.Errorf("保存%s token 失败: %w", name, err)
 		}
-		log.Printf("%s token: %s", name, token)
+		// 仅首次生成打印明文供启动取号（也可从 token 文件读取）；
+		// 之后的启动只提示来源，不再把密钥写进日志。
+		log.Printf("%s token: %s（仅此一次打印，已写入 %s）", name, token, path)
 		return token, nil
 	default:
-		log.Printf("%s token: %s", name, configured)
+		log.Printf("%s token 已从配置载入", name)
 		return configured, nil
 	}
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.recoverMiddleware(s.loggingMiddleware(s.corsMiddleware(s.authMiddleware(s.mux))))
+	return s.recoverMiddleware(s.securityHeaders(s.loggingMiddleware(s.corsMiddleware(s.authMiddleware(s.mux)))))
+}
+
+// securityHeaders 补齐基础安全响应头：禁止 MIME 嗅探、防嵌套框架、
+// 限制 referrer；CSP 只收紧 frame-ancestors/base/object，
+// 不锁 script/style，避免误伤内嵌前端产物。
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'; base-uri 'self'; object-src 'none'")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != "" {
+			origin := r.Header.Get("Origin")
+			w.Header().Add("Vary", "Origin")
 			allow := "*"
 			if s.token == "" {
-				allow = r.Header.Get("Origin")
+				// 鉴权关闭时 CORS 是唯一的浏览器边界：只放行白名单命中的来源。
+				// 旧实现在循环里清空 allow，多个条目时只有第一个能命中；
+				// 白名单为空时还会把任意 Origin 原样反射出去。
+				allow = ""
 				for _, trusted := range s.cfg.TrustedOrigins {
-					if strings.EqualFold(trusted, allow) {
+					if strings.EqualFold(trusted, origin) {
+						allow = origin
 						break
 					}
-					allow = ""
 				}
 			}
 			if allow != "" {
@@ -157,7 +226,7 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 			} else if sw.status >= 400 {
 				level = "warn"
 			}
-			s.store.AppendAppLog(level, "api", line, 0)
+			s.store.AppendAppLog(r.Context(), level, "api", line, 0)
 		}
 	})
 }
@@ -253,10 +322,31 @@ func (s *Server) browserSourceAllowed(r *http.Request) bool {
 	return false
 }
 
+// maxBatchItems 限制单次批量请求的条目数：防巨量数组拖垮 SQLite 变量上限与响应体。
+const maxBatchItems = 500
+
+// batchTooLarge 超出批量上限时写出 400 并返回 true。
+func batchTooLarge(w http.ResponseWriter, n int) bool {
+	if n > maxBatchItems {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("单次批量最多 %d 条", maxBatchItems))
+		return true
+	}
+	return false
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("写响应失败: %v", err)
+	}
+}
+
+// internalError 记录内部错误细节，对外只回统一文案，
+// 避免把 SQLite/IO 等内部信息透给客户端。
+func (s *Server) internalError(w http.ResponseWriter, op string, err error) {
+	log.Printf("%s 失败: %v", op, err)
+	writeError(w, http.StatusInternalServerError, "服务器内部错误，请查看应用日志")
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
@@ -290,7 +380,10 @@ func boolQuery(r *http.Request, key string) *bool {
 }
 
 func intQuery(r *http.Request, key string) int {
-	n, _ := strconv.Atoi(r.URL.Query().Get(key))
+	n, err := strconv.Atoi(r.URL.Query().Get(key))
+	if err != nil {
+		return 0 // 非数字参数按缺省 0 处理，由各查询的默认值兜底
+	}
 	return n
 }
 
@@ -319,7 +412,9 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := s.static.Open(path)
 	if err == nil {
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			log.Printf("关闭静态文件失败: %v", closeErr)
+		}
 		if path == "index.html" {
 			s.writeIndex(w)
 			return
@@ -345,10 +440,12 @@ func (s *Server) writeIndex(w http.ResponseWriter) {
 	defer f.Close()
 	data, err := io.ReadAll(f)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, "writeIndex", err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	if _, err := w.Write(data); err != nil {
+		log.Printf("写前端入口失败: %v", err)
+	}
 }

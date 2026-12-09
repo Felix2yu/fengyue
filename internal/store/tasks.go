@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -22,7 +23,7 @@ func scanTask(row scanner) (*model.Task, error) {
 }
 
 // EnqueueTask 把任务写入持久化队列。
-func (s *Store) EnqueueTask(taskType string, payload any, priority int, parentID model.OptID, taskStatus string) (int64, error) {
+func (s *Store) EnqueueTask(ctx context.Context, taskType string, payload any, priority int, parentID model.OptID, taskStatus string) (int64, error) {
 	if taskStatus == "" {
 		taskStatus = "pending"
 	}
@@ -35,7 +36,7 @@ func (s *Store) EnqueueTask(taskType string, payload any, priority int, parentID
 		return 0, err
 	}
 	ts := now()
-	res, err := s.DB.Exec(`INSERT INTO tasks(type,status,priority,attempts,payload,result,error,parent_id,created_at,updated_at)
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO tasks(type,status,priority,attempts,payload,result,error,parent_id,created_at,updated_at)
 		VALUES(?,?,?,0,?,'{}','',?,?,?)`, taskType, taskStatus, priority, string(b), parent, ts, ts)
 	if err != nil {
 		return 0, fmt.Errorf("任务入队失败: %w", err)
@@ -44,13 +45,13 @@ func (s *Store) EnqueueTask(taskType string, payload any, priority int, parentID
 }
 
 // ClaimTask 原子认领一条排队任务。
-func (s *Store) ClaimTask() (*model.Task, error) {
-	tx, err := s.DB.Begin()
+func (s *Store) ClaimTask(ctx context.Context) (*model.Task, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	row := tx.QueryRow(`SELECT ` + taskCols + ` FROM tasks WHERE status='pending' ORDER BY priority DESC,id ASC LIMIT 1`)
+	row := tx.QueryRowContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE status='pending' ORDER BY priority DESC,id ASC LIMIT 1`)
 	t, err := scanTask(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -59,7 +60,7 @@ func (s *Store) ClaimTask() (*model.Task, error) {
 		return nil, err
 	}
 	ts := now()
-	if _, err := tx.Exec(`UPDATE tasks SET status='running',attempts=attempts+1,started_at=?,updated_at=? WHERE id=?`, ts, ts, t.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status='running',attempts=attempts+1,started_at=?,updated_at=? WHERE id=?`, ts, ts, t.ID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -71,7 +72,7 @@ func (s *Store) ClaimTask() (*model.Task, error) {
 }
 
 // FinishTask 写入任务终态与结果。
-func (s *Store) FinishTask(id int64, status string, result any, errText string) error {
+func (s *Store) FinishTask(ctx context.Context, id int64, status string, result any, errText string) error {
 	b, err := json.Marshal(result)
 	if err != nil {
 		return err
@@ -80,13 +81,13 @@ func (s *Store) FinishTask(id int64, status string, result any, errText string) 
 		b = []byte("{}")
 	}
 	ts := now()
-	_, err = s.DB.Exec(`UPDATE tasks SET status=?,result=?,error=?,finished_at=?,updated_at=? WHERE id=?`,
+	_, err = s.DB.ExecContext(ctx, `UPDATE tasks SET status=?,result=?,error=?,finished_at=?,updated_at=? WHERE id=?`,
 		status, string(b), errText, ts, ts, id)
 	return err
 }
 
-func (s *Store) GetTask(id int64) (*model.Task, error) {
-	t, err := scanTask(s.DB.QueryRow(`SELECT `+taskCols+` FROM tasks WHERE id=?`, id))
+func (s *Store) GetTask(ctx context.Context, id int64) (*model.Task, error) {
+	t, err := scanTask(s.DB.QueryRowContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE id=?`, id))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -100,7 +101,7 @@ type TaskFilter struct {
 	Limit  int
 }
 
-func (s *Store) ListTasks(f TaskFilter) ([]model.Task, int, error) {
+func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]model.Task, int, error) {
 	where := []string{"1=1"}
 	args := []any{}
 	if f.Status != "" {
@@ -113,7 +114,7 @@ func (s *Store) ListTasks(f TaskFilter) ([]model.Task, int, error) {
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM tasks WHERE `+cond, args...).Scan(&total); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	limit, offset := f.Limit, f.Offset
@@ -125,7 +126,7 @@ func (s *Store) ListTasks(f TaskFilter) ([]model.Task, int, error) {
 	}
 	// worker 按 id ASC 认领，若列表也按 id DESC 展示，正在跑的和刚成功的一定压在
 	// 最后几页。把 running 置顶，其余按最近变动倒序，扫完一屏就能看到队列进展。
-	rows, err := s.DB.Query(`SELECT `+taskCols+` FROM tasks WHERE `+cond+`
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+cond+`
 		ORDER BY CASE WHEN status='running' THEN 0 ELSE 1 END, updated_at DESC, id DESC
 		LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
@@ -144,9 +145,9 @@ func (s *Store) ListTasks(f TaskFilter) ([]model.Task, int, error) {
 }
 
 // TaskStatusCounts 返回全部任务的状态分布，供任务页展示队列进度；不受列表筛选影响。
-func (s *Store) TaskStatusCounts() (map[string]int, error) {
+func (s *Store) TaskStatusCounts(ctx context.Context) (map[string]int, error) {
 	out := map[string]int{"pending": 0, "running": 0, "success": 0, "failed": 0, "canceled": 0}
-	rows, err := s.DB.Query(`SELECT status, count(*) FROM tasks GROUP BY status`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT status, count(*) FROM tasks GROUP BY status`)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +163,7 @@ func (s *Store) TaskStatusCounts() (map[string]int, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) CancelTasks(ids []int64) (int, error) {
+func (s *Store) CancelTasks(ctx context.Context, ids []int64) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -171,15 +172,18 @@ func (s *Store) CancelTasks(ids []int64) (int, error) {
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	res, err := s.DB.Exec(q, args...)
+	res, err := s.DB.ExecContext(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("读取取消结果失败: %w", err)
+	}
 	return int(n), nil
 }
 
-func (s *Store) DeleteTasks(ids []int64) (int, error) {
+func (s *Store) DeleteTasks(ctx context.Context, ids []int64) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -188,34 +192,41 @@ func (s *Store) DeleteTasks(ids []int64) (int, error) {
 	for i, id := range ids {
 		args[i] = id
 	}
-	res, err := s.DB.Exec(q, args...)
+	res, err := s.DB.ExecContext(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("读取删除结果失败: %w", err)
+	}
 	return int(n), nil
 }
 
-func (s *Store) RetryTask(id int64) (int64, error) {
-	t, err := s.GetTask(id)
-	if err != nil || t == nil {
+func (s *Store) RetryTask(ctx context.Context, id int64) (int64, error) {
+	t, err := s.GetTask(ctx, id)
+	if err != nil {
 		return 0, err
+	}
+	if t == nil {
+		// 不存在必须报错：返回 (0, nil) 会让调用方把「没做任何事」记成成功。
+		return 0, fmt.Errorf("任务不存在: %d", id)
 	}
 	if t.Status != "failed" {
 		return 0, fmt.Errorf("只有失败任务可以重试")
 	}
-	return s.EnqueueTask(t.Type, t.Payload, t.Priority, t.ParentID, "pending")
+	return s.EnqueueTask(ctx, t.Type, t.Payload, t.Priority, t.ParentID, "pending")
 }
 
 // RecoverInterruptedTasks 在启动时回收上次进程遗留的 running 任务。
 // 未达重试上限的重回 pending 交由 worker 再跑一次；已达上限的直接判失败。
 // 否则被强杀的任务会永久停留在 running，总览的运行数与真实情况不符。
-func (s *Store) RecoverInterruptedTasks(maxAttempts int) (recovered, failed int, err error) {
+func (s *Store) RecoverInterruptedTasks(ctx context.Context, maxAttempts int) (recovered, failed int, err error) {
 	if maxAttempts < 1 {
 		maxAttempts = 1
 	}
 	ts := now()
-	res, err := s.DB.Exec(`UPDATE tasks SET status='pending',started_at='',updated_at=?
+	res, err := s.DB.ExecContext(ctx, `UPDATE tasks SET status='pending',started_at='',updated_at=?
 		WHERE status='running' AND attempts<?`, ts, maxAttempts)
 	if err != nil {
 		return 0, 0, err
@@ -223,7 +234,7 @@ func (s *Store) RecoverInterruptedTasks(maxAttempts int) (recovered, failed int,
 	if n, affectedErr := res.RowsAffected(); affectedErr == nil {
 		recovered = int(n)
 	}
-	res, err = s.DB.Exec(`UPDATE tasks SET status='failed',error=?,finished_at=?,updated_at=?
+	res, err = s.DB.ExecContext(ctx, `UPDATE tasks SET status='failed',error=?,finished_at=?,updated_at=?
 		WHERE status='running'`, "进程中断，且已达最大尝试次数", ts, ts, ts)
 	if err != nil {
 		return recovered, 0, err
@@ -235,23 +246,23 @@ func (s *Store) RecoverInterruptedTasks(maxAttempts int) (recovered, failed int,
 }
 
 // HasActiveTaskWithPayload 判断同参数的同类任务是否已在队列里，供定时器避免重复入队。
-func (s *Store) HasActiveTaskWithPayload(taskType, payload string) (bool, error) {
+func (s *Store) HasActiveTaskWithPayload(ctx context.Context, taskType, payload string) (bool, error) {
 	var n int
-	err := s.DB.QueryRow(`SELECT count(*) FROM tasks
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM tasks
 		WHERE type=? AND payload=? AND status IN ('pending','running')`, taskType, payload).Scan(&n)
 	return n > 0, err
 }
 
-func (s *Store) AppendTaskLog(taskID int64, level, text string) error {
-	_, err := s.DB.Exec(`INSERT INTO task_logs(task_id,level,text,at) VALUES(?,?,?,?)`, taskID, level, text, now())
+func (s *Store) AppendTaskLog(ctx context.Context, taskID int64, level, text string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO task_logs(task_id,level,text,at) VALUES(?,?,?,?)`, taskID, level, text, now())
 	return err
 }
 
-func (s *Store) ListTaskLogs(taskID int64, limit int) ([]model.TaskLog, error) {
+func (s *Store) ListTaskLogs(ctx context.Context, taskID int64, limit int) ([]model.TaskLog, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	rows, err := s.DB.Query(`SELECT id,task_id,level,text,at FROM task_logs WHERE task_id=? ORDER BY id DESC LIMIT ?`, taskID, limit)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,task_id,level,text,at FROM task_logs WHERE task_id=? ORDER BY id DESC LIMIT ?`, taskID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -267,8 +278,8 @@ func (s *Store) ListTaskLogs(taskID int64, limit int) ([]model.TaskLog, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) PendingTaskCount() (int, error) {
+func (s *Store) PendingTaskCount(ctx context.Context) (int, error) {
 	var n int
-	err := s.DB.QueryRow(`SELECT count(*) FROM tasks WHERE status IN ('pending','running')`).Scan(&n)
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE status IN ('pending','running')`).Scan(&n)
 	return n, err
 }

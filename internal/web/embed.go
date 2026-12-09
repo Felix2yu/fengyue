@@ -4,6 +4,7 @@ package web
 import (
 	"embed"
 	"io/fs"
+	"log"
 )
 
 //go:embed all:dist
@@ -20,6 +21,8 @@ func HasBuild() bool {
 	if err != nil {
 		return false
 	}
-	_ = f.Close()
+	if err := f.Close(); err != nil {
+		log.Printf("关闭前端入口失败: %v", err)
+	}
 	return true
 }

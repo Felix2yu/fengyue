@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -20,15 +21,20 @@ func (s *Server) handleMetadataCover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	m, err := s.store.GetMetadata(id)
+	m, err := s.store.GetMetadata(r.Context(), id)
 	if err != nil || m == nil {
 		writeError(w, http.StatusNotFound, "条目不存在")
 		return
 	}
 
-	thumbsDir, _ := filepath.Abs(filepath.Join(s.cfg.DataDir, "thumbs"))
+	thumbsDir, err := filepath.Abs(filepath.Join(s.cfg.DataDir, "thumbs"))
+	if err != nil {
+		// 解析失败时置空：coverPathAllowed 不会命中空目录，只会拒绝服务，不放大权限。
+		log.Printf("解析缩略图目录失败: %v", err)
+		thumbsDir = ""
+	}
 	// 缓存命中时只读数据盘，不触碰媒体库硬盘。
-	if cached, err := s.store.GetThumbnail(m.ID); err == nil && cached != nil && cached.SourceKey == s.thumbnails.SourceKey(m) {
+	if cached, err := s.store.GetThumbnail(r.Context(), m.ID); err == nil && cached != nil && cached.SourceKey == s.thumbnails.SourceKey(r.Context(), m) {
 		if s.serveLocalImage(w, r, filepath.Join(s.cfg.DataDir, "thumbs", cached.FilePath), []string{thumbsDir}) {
 			return
 		}
@@ -43,10 +49,14 @@ func (s *Server) handleMetadataCover(w http.ResponseWriter, r *http.Request) {
 	if len(m.Fanart) > 0 && m.Fanart[0] != "" {
 		urls = append(urls, m.Fanart[0])
 	}
-	resourceDir, _ := filepath.Abs(filepath.Join(s.cfg.DataDir, "resources"))
+	resourceDir, err := filepath.Abs(filepath.Join(s.cfg.DataDir, "resources"))
+	if err != nil {
+		log.Printf("解析资源目录失败: %v", err)
+		resourceDir = ""
+	}
 	sourcePaths := []string{}
 	for _, raw := range urls {
-		res, err := s.store.GetResource(raw)
+		res, err := s.store.GetResource(r.Context(), raw)
 		if err != nil || res == nil {
 			continue
 		}
@@ -56,7 +66,7 @@ func (s *Server) handleMetadataCover(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	files, _, err := s.store.ListMediaFiles(store.MediaFilter{MetadataID: id, Limit: 50})
+	files, _, err := s.store.ListMediaFiles(r.Context(), store.MediaFilter{MetadataID: id, Limit: 50})
 	if err == nil {
 		// 媒体库可以在 SAFE_DIRS 之外；索引里的视频所在目录本身已是可信边界。
 		mediaDirs := make([]string, 0, len(files))
@@ -78,7 +88,9 @@ func (s *Server) handleMetadataCover(w http.ResponseWriter, r *http.Request) {
 					sourcePaths = append(sourcePaths, p)
 				}
 			}
-			_ = s.store.MarkLibraryActivity(f.LibraryID)
+			if err := s.store.MarkLibraryActivity(r.Context(), f.LibraryID); err != nil {
+				log.Printf("标记媒体库 %d 活动失败: %v", f.LibraryID, err)
+			}
 		}
 	}
 
@@ -160,13 +172,13 @@ func (s *Server) handleRefreshCover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	m, err := s.store.GetMetadata(id)
+	m, err := s.store.GetMetadata(r.Context(), id)
 	if err != nil || m == nil {
 		writeError(w, http.StatusNotFound, "条目不存在")
 		return
 	}
-	if err := s.store.DeleteThumbnail(id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.store.DeleteThumbnail(r.Context(), id); err != nil {
+		s.internalError(w, "handleRefreshCover", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

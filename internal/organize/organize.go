@@ -32,6 +32,7 @@ func New(st *store.Store, res *resource.Store, safeDirs ...string) *Service {
 
 var tokenPattern = regexp.MustCompile(`\{([a-z_]+)\??\}`)
 var optionalPattern = regexp.MustCompile(`\[([^\[\]]*)\]`)
+var cdPartPattern = regexp.MustCompile(`(?i)(?:cd|part)\s*(\d)`)
 
 // Render 渲染路径模板。可选组 [] 内变量全为空时整段丢弃。
 // 组内只有字面量（无占位符）时按普通文本保留；这一条与前端预览 renderTemplate 严格一致。
@@ -66,19 +67,19 @@ func Render(tpl string, fields map[string]string) string {
 // Organize 整理单个媒体文件，返回本次落盘产物。
 func (s *Service) Organize(ctx context.Context, mediaFileID int64, log func(string)) (model.JSONMap, error) {
 	result := model.JSONMap{}
-	f, err := s.store.GetMediaFile(mediaFileID)
+	f, err := s.store.GetMediaFile(ctx, mediaFileID)
 	if err != nil || f == nil {
 		return result, fmt.Errorf("媒体文件不存在: %d", mediaFileID)
 	}
-	m, err := s.store.GetMetadata(f.MetadataID.ID)
+	m, err := s.store.GetMetadata(ctx, f.MetadataID.ID)
 	if err != nil || m == nil {
 		return result, fmt.Errorf("媒体文件未绑定元数据: %d", f.ID)
 	}
-	lib, err := s.store.GetLibrary(f.LibraryID)
+	lib, err := s.store.GetLibrary(ctx, f.LibraryID)
 	if err != nil || lib == nil {
 		return result, fmt.Errorf("媒体库不存在: %d", f.LibraryID)
 	}
-	cfg, err := s.store.GetSettings()
+	cfg, err := s.store.GetSettings(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -107,8 +108,8 @@ func (s *Service) Organize(ctx context.Context, mediaFileID int64, log func(stri
 	if f.HasSubtitle {
 		fields["sub"] = "中字"
 	}
-	if m := regexp.MustCompile(`(?i)(?:cd|part)\s*(\d)`).FindStringSubmatch(f.Path); len(m) > 1 {
-		fields["cd"] = "cd" + m[1]
+	if mm := cdPartPattern.FindStringSubmatch(f.Path); len(mm) > 1 {
+		fields["cd"] = "cd" + mm[1]
 	}
 	for k := range fields {
 		if k == "number" {
@@ -120,9 +121,8 @@ func (s *Service) Organize(ctx context.Context, mediaFileID int64, log func(stri
 	if err != nil {
 		return result, err
 	}
-	videoRel := safePath(Render(templates["video"], fields))
-	target := filepath.Join(root, videoRel)
-	if err := ensureInside(root, target); err != nil {
+	target, err := renderTarget(root, templates["video"], fields)
+	if err != nil {
 		return result, err
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -139,8 +139,18 @@ func (s *Service) Organize(ctx context.Context, mediaFileID int64, log func(stri
 			return result, err
 		}
 	}
+	// 文件落盘成功后立刻更新索引路径：NFO/海报写失败时也不能让 DB 停在旧路径，
+	// 否则下次扫描会把已搬走的文件当「消失」回收掉索引。
+	if moved != f.Path {
+		if err := s.store.UpdateMediaPath(ctx, f.ID, moved); err != nil {
+			return result, fmt.Errorf("更新媒体路径失败: %w", err)
+		}
+	}
 	if lib.WriteNFO {
-		nfo := filepath.Join(root, safePath(Render(templates["nfo"], fields)))
+		nfo, err := renderTarget(root, templates["nfo"], fields)
+		if err != nil {
+			return result, err
+		}
 		if err := os.MkdirAll(filepath.Dir(nfo), 0o755); err != nil {
 			return result, err
 		}
@@ -156,7 +166,10 @@ func (s *Service) Organize(ctx context.Context, mediaFileID int64, log func(stri
 			if err != nil {
 				log(fmt.Sprintf("海报跳过: %v", err))
 			} else if res != nil {
-				p := filepath.Join(root, safePath(Render(templates["poster"], fields)))
+				p, err := renderTarget(root, templates["poster"], fields)
+				if err != nil {
+					return result, err
+				}
 				if err := copyResource(s.resources.LocalPath(res), p); err != nil {
 					return result, err
 				}
@@ -168,17 +181,15 @@ func (s *Service) Organize(ctx context.Context, mediaFileID int64, log func(stri
 			if err != nil {
 				log(fmt.Sprintf("剧照跳过: %v", err))
 			} else if res != nil {
-				p := filepath.Join(root, safePath(Render(templates["fanart"], fields)))
+				p, err := renderTarget(root, templates["fanart"], fields)
+				if err != nil {
+					return result, err
+				}
 				if err := copyResource(s.resources.LocalPath(res), p); err != nil {
 					return result, err
 				}
 				result["fanart"] = p
 			}
-		}
-	}
-	if moved != f.Path {
-		if err := s.store.UpdateMediaPath(f.ID, moved); err != nil {
-			return result, err
 		}
 	}
 	return result, nil
@@ -206,6 +217,16 @@ func (s *Service) targetRoot(lib *model.Library) (string, error) {
 func placeFile(src, dst, mode string) (string, error) {
 	if samePath(src, dst) {
 		return src, nil
+	}
+	// 同名目标一律不覆盖：两个文件渲染到同一路径时宁可报错，
+	// 也不能让 os.Rename / os.Create 悄悄抹掉已落盘的文件字节。
+	if _, err := os.Stat(dst); err == nil {
+		if _, srcErr := os.Stat(src); os.IsNotExist(srcErr) {
+			return dst, nil // 源已不存在：视为此前已落盘（崩溃后重跑），保持幂等
+		}
+		return "", fmt.Errorf("目标已存在，拒绝覆盖: %s", dst)
+	} else if !os.IsNotExist(err) {
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return "", err
@@ -237,13 +258,19 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.Create(dst)
+	// 先写临时文件再改名：中途失败不留半截目标，重试不会被「目标已存在」挡住。
+	tmp := dst + ".part"
+	out, err := os.Create(tmp)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	_, err = io.Copy(out, in)
-	return err
+	if _, err := io.Copy(out, in); err != nil {
+		return errors.Join(err, out.Close())
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
 func copyResource(src, dst string) error {
@@ -259,6 +286,19 @@ func samePath(a, b string) bool {
 	return err1 == nil && err2 == nil && aa == bb
 }
 
+// renderTarget 渲染路径模板并解析为 root 下的绝对目标，视频/NFO/海报/剧照
+// 四类产物统一经过逃逸校验，避免只有视频路径有兜底。
+func renderTarget(root, tpl string, fields map[string]string) (string, error) {
+	target := filepath.Join(root, safePath(Render(tpl, fields)))
+	if target == filepath.Clean(root) {
+		return "", fmt.Errorf("路径模板渲染为空: %q", tpl)
+	}
+	if err := ensureInside(root, target); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
 func ensureInside(root, target string) error {
 	rel, err := filepath.Rel(root, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -270,11 +310,11 @@ func ensureInside(root, target string) error {
 func safePath(p string) string {
 	parts := strings.Split(filepath.ToSlash(p), "/")
 	for i := range parts {
+		// 先裁掉尾部空格再判「..」，防止 ".. " 绕过后被 Join 清成上级目录。
+		parts[i] = strings.TrimRight(parts[i], " ")
 		if parts[i] == "." || parts[i] == ".." {
 			parts[i] = "Unknown"
-			continue
 		}
-		parts[i] = strings.TrimRight(parts[i], " ")
 	}
 	return filepath.FromSlash(strings.Join(parts, "/"))
 }

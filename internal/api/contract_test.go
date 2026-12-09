@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -105,7 +106,7 @@ func TestStatsAggregatesCounts(t *testing.T) {
 
 func TestTaskListCarriesPayloadAndCancelReportsSkipped(t *testing.T) {
 	s, handler := newTestServer(t)
-	taskID, err := s.enqueue("scan_library", map[string]any{"library_id": int64(9)}, 0)
+	taskID, err := s.enqueue(context.Background(), "scan_library", map[string]any{"library_id": int64(9)}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +190,7 @@ func TestDeleteLibraryReportsCascadeCounts(t *testing.T) {
 	if !strings.Contains(strings.Join(lib.Warnings, "；"), "不存在") {
 		t.Fatalf("提示应说明根目录不存在: %v", lib.Warnings)
 	}
-	if _, err := s.store.UpsertMediaFile(&model.MediaFile{
+	if _, err := s.store.UpsertMediaFile(context.Background(), &model.MediaFile{
 		Path: filepath.Join(root, "AAA-111.mp4"), LibraryID: lib.ID, Size: 1,
 	}); err != nil {
 		t.Fatal(err)
@@ -215,15 +216,15 @@ func TestDeleteLibraryReportsCascadeCounts(t *testing.T) {
 func TestOrganizeLibraryEnqueuesEachFileOnce(t *testing.T) {
 	s, handler := newTestServer(t)
 	lib := &model.Library{Name: "movies", RootPath: "/media", MoveMode: "copy"}
-	libID, err := s.store.CreateLibrary(lib)
+	libID, err := s.store.CreateLibrary(context.Background(), lib)
 	if err != nil {
 		t.Fatal(err)
 	}
-	metaID, err := s.store.UpsertMetadata(&model.Metadata{Number: "ABC-123"})
+	metaID, err := s.store.UpsertMetadata(context.Background(), &model.Metadata{Number: "ABC-123"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.UpsertMediaFile(&model.MediaFile{
+	if _, err := s.store.UpsertMediaFile(context.Background(), &model.MediaFile{
 		Path: "/media/ABC-123.mp4", LibraryID: libID,
 		MetadataID: model.SomeID(metaID), Size: 1,
 	}); err != nil {
@@ -284,7 +285,7 @@ func TestAdoptSourceAndManualSource(t *testing.T) {
 		},
 		FieldSources: model.StringMap{"title": "site-a"},
 	}
-	id, err := s.store.UpsertMetadata(m)
+	id, err := s.store.UpsertMetadata(context.Background(), m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +295,7 @@ func TestAdoptSourceAndManualSource(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("adopt = %d %s", w.Code, w.Body.String())
 	}
-	got, err := s.store.GetMetadata(id)
+	got, err := s.store.GetMetadata(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +318,7 @@ func TestAdoptSourceAndManualSource(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("patch = %d %s", w.Code, w.Body.String())
 	}
-	got, err = s.store.GetMetadata(id)
+	got, err = s.store.GetMetadata(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +329,7 @@ func TestAdoptSourceAndManualSource(t *testing.T) {
 
 func TestMetadataCoverPrefersLocalFiles(t *testing.T) {
 	s, handler := newTestServer(t)
-	libID, err := s.store.CreateLibrary(&model.Library{Name: "movies", RootPath: t.TempDir()})
+	libID, err := s.store.CreateLibrary(context.Background(), &model.Library{Name: "movies", RootPath: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,11 +346,11 @@ func TestMetadataCoverPrefersLocalFiles(t *testing.T) {
 		Number: "ABC-123", PosterURL: "https://example.invalid/poster.jpg",
 		ThumbURL: "https://example.invalid/thumb.jpg",
 	}
-	id, err := s.store.UpsertMetadata(m)
+	id, err := s.store.UpsertMetadata(context.Background(), m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.UpsertMediaFile(&model.MediaFile{
+	if _, err := s.store.UpsertMediaFile(context.Background(), &model.MediaFile{
 		Path: filepath.Join(dir, "ABC-123.mp4"), LibraryID: libID,
 		MetadataID: model.SomeID(id), Size: 1,
 	}); err != nil {
@@ -380,4 +381,70 @@ func TestMetadataCoverPrefersLocalFiles(t *testing.T) {
 	if w.Code != http.StatusOK || !bytes.HasPrefix(w.Body.Bytes(), []byte("RIFF")) {
 		t.Fatalf("cached cover = %d %s", w.Code, w.Body.String())
 	}
+}
+
+func TestCreateMetadataDuplicateReturnsConflict(t *testing.T) {
+	_, handler := newTestServer(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/metadata", bytes.NewBufferString(body))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+
+	w := post(`{"number":"ABC-123"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", w.Code, w.Body.String())
+	}
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	// 同番号（归一化后）再建：创建语义下重复是冲突，不是成功。
+	w = post(`{"number":"abc-123"}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("duplicate create = %d %s", w.Code, w.Body.String())
+	}
+	var dup struct {
+		Detail string `json:"detail"`
+		ID     int64  `json:"id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &dup); err != nil {
+		t.Fatal(err)
+	}
+	if dup.ID != created.ID || dup.Detail == "" {
+		t.Fatalf("duplicate body = %+v, want id %d", dup, created.ID)
+	}
+}
+
+func TestBatchEndpointsRejectOversizedInput(t *testing.T) {
+	_, handler := newTestServer(t)
+	ids := make([]int64, maxBatchItems+1)
+	for i := range ids {
+		ids[i] = int64(i + 1)
+	}
+	for path, body := range map[string]string{
+		"/api/metadata/batch":     `{"ids":` + mustJSON(t, ids) + `,"action":"favorite"}`,
+		"/api/tasks/batch":        `{"task_ids":` + mustJSON(t, ids) + `,"action":"retry"}`,
+		"/api/media/batch/delete": `{"ids":` + mustJSON(t, ids) + `}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s oversized = %d %s", path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

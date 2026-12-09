@@ -63,7 +63,7 @@ type discovered struct {
 // Fetch 拉取一个订阅源，返回发现统计。入队由回调提供，避免本包依赖任务引擎。
 func (s *Service) Fetch(ctx context.Context, feedID int64, enqueue func(number, contentType string) error, log func(string)) (model.JSONMap, error) {
 	result := model.JSONMap{"new": 0, "duplicate": 0, "queued": 0, "skipped": 0}
-	f, err := s.store.GetFeed(feedID)
+	f, err := s.store.GetFeed(ctx, feedID)
 	if err != nil || f == nil {
 		return result, fmt.Errorf("订阅源不存在: %d", feedID)
 	}
@@ -98,7 +98,7 @@ func (s *Service) Fetch(ctx context.Context, feedID int64, enqueue func(number, 
 			FeedID: feedID, ItemKey: item.Key, Number: number,
 			Title: item.Title, URL: item.URL, Published: item.Date,
 		}
-		isNew, err := s.store.InsertFeedItem(record)
+		isNew, err := s.store.InsertFeedItem(ctx, record)
 		if err != nil {
 			return result, err
 		}
@@ -119,13 +119,13 @@ func (s *Service) Fetch(ctx context.Context, feedID int64, enqueue func(number, 
 			result["queued"] = result["queued"].(int) + 1
 			// 只有真正入队成功才置 scraped，界面上的「已入队」才可信。
 			if record.ID > 0 {
-				if err := s.store.MarkFeedItemScraped(record.ID); err != nil {
+				if err := s.store.MarkFeedItemScraped(ctx, record.ID); err != nil {
 					log(fmt.Sprintf("标记已入队失败 %s: %v", number, err))
 				}
 			}
 		}
 	}
-	if err := s.store.TouchFeed(feedID); err != nil {
+	if err := s.store.TouchFeed(ctx, feedID); err != nil {
 		return result, err
 	}
 	return result, nil
