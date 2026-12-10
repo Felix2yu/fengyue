@@ -148,6 +148,42 @@ func (s *Server) handleMergeTag(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, target)
 }
 
+// handleSplitTag 把源标签的一部分拆成新规范词：指定别名与指定条目的关联迁过去。
+func (s *Server) handleSplitTag(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var req struct {
+		LabelZH     string           `json:"label_zh"`
+		LabelEN     string           `json:"label_en"`
+		Scope       string           `json:"scope"`
+		Aliases     model.StringList `json:"aliases"`
+		MetadataIDs []int64          `json:"metadata_ids"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if batchTooLarge(w, len(req.MetadataIDs)) {
+		return
+	}
+	newID, err := s.store.SplitTag(r.Context(), id, &model.Tag{
+		LabelZH: req.LabelZH, LabelEN: req.LabelEN, Scope: req.Scope,
+	}, req.Aliases, req.MetadataIDs)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	tag, err := s.store.GetTag(r.Context(), newID)
+	if err != nil {
+		s.internalError(w, "handleSplitTag", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, tag)
+}
+
 // handleTagAlias 增删别名。别名只是解析入口，不改变以规范名为准的展示。
 func (s *Server) handleTagAlias(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")

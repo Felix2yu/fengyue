@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Check, EyeOff, Merge, Pencil, Plus, Tag as TagIcon, X } from 'lucide-react';
-import { api, query, type Page, type Tag } from '../api';
+import {
+  Building2,
+  Check,
+  EyeOff,
+  Merge,
+  Pencil,
+  Plus,
+  Scissors,
+  Tag as TagIcon,
+  X,
+} from 'lucide-react';
+import { api, query, type Page, type Studio, type Tag } from '../api';
 import {
   Badge,
   Button,
@@ -69,6 +79,20 @@ export default function TagsPage({ notify }: { notify: (text: string) => void })
   const [targets, setTargets] = useState<Tag[]>([]);
   const [targetID, setTargetID] = useState(0);
   const [form, setForm] = useState(emptyForm);
+  const [kind, setKind] = useState<'tags' | 'studios'>('tags');
+  const [splitting, setSplitting] = useState<Tag | null>(null);
+  const [splitForm, setSplitForm] = useState({
+    label_zh: '',
+    label_en: '',
+    scope: 'global',
+    aliases: '',
+    metadata_ids: '',
+  });
+  const [studios, setStudios] = useState<Studio[]>([]);
+  const [studioEditing, setStudioEditing] = useState<Studio | null>(null);
+  const [studioMerging, setStudioMerging] = useState<Studio | null>(null);
+  const [studioTargetID, setStudioTargetID] = useState(0);
+  const [studioAlias, setStudioAlias] = useState('');
   const confirm = useConfirm();
 
   // 输入停顿后再查，避免每敲一个字打一次接口。
@@ -96,6 +120,33 @@ export default function TagsPage({ notify }: { notify: (text: string) => void })
       cancelled = true;
     };
   }, [status, applied, refresh]);
+
+  useEffect(() => {
+    if (kind !== 'studios') return;
+    let cancelled = false;
+    api<Page<Studio>>(`/api/studios${query({ q: applied, limit: 300 })}`)
+      .then((res) => {
+        if (cancelled) return;
+        setStudios(res.items ?? []);
+        setError('');
+      })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, applied, refresh]);
+
+  const switchKind = (next: 'tags' | 'studios') => {
+    setKind(next);
+    setLoading(true);
+    setError('');
+  };
 
   const patch = async (tag: Tag, body: Record<string, unknown>, hint: string) => {
     try {
@@ -242,41 +293,194 @@ export default function TagsPage({ notify }: { notify: (text: string) => void })
     }
   };
 
+  const openSplit = (tag: Tag) => {
+    setSplitting(tag);
+    setSplitForm({ label_zh: '', label_en: '', scope: tag.scope, aliases: '', metadata_ids: '' });
+  };
+
+  const submitSplit = async () => {
+    if (!splitting) return;
+    if (!splitForm.label_zh.trim()) {
+      notify('新标签的中文名不能为空');
+      return;
+    }
+    // 条目 ID 允许用逗号/空格混写，非法片段直接忽略。
+    const metadataIDs = splitForm.metadata_ids
+      .split(/[\s,，]+/)
+      .map((value) => Number(value))
+      .filter((value) => Number.isInteger(value) && value > 0);
+    setBusy(true);
+    try {
+      await api<Tag>(`/api/tags/${splitting.id}/split`, {
+        method: 'POST',
+        body: JSON.stringify({
+          label_zh: splitForm.label_zh.trim(),
+          label_en: splitForm.label_en.trim(),
+          scope: splitForm.scope,
+          aliases: splitAliases(splitForm.aliases),
+          metadata_ids: metadataIDs,
+        }),
+      });
+      setSplitting(null);
+      setRefresh((v) => v + 1);
+      notify(`已从「${splitting.label_zh}」拆出新标签`);
+    } catch (err) {
+      notify((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const studioAliasAction = async (studio: Studio, alias: string, action: 'attach' | 'detach') => {
+    try {
+      const updated = await api<Studio>(`/api/studios/${studio.id}/aliases`, {
+        method: 'POST',
+        body: JSON.stringify({ alias, action }),
+      });
+      setStudioEditing(updated);
+      setStudioAlias('');
+      setRefresh((v) => v + 1);
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
+
+  const submitStudioMerge = () => {
+    if (!studioMerging || !studioTargetID) return;
+    const target = studios.find((item) => item.id === studioTargetID);
+    confirm.ask({
+      title: `把「${studioMerging.name}」合并进「${target?.name ?? studioTargetID}」？`,
+      description: '条目上的厂牌会改写成目标规范名，别名一并迁移，合并后无法撤销。',
+      confirmLabel: '合并',
+      danger: false,
+      action: async () => {
+        await api('/api/studios/merge', {
+          method: 'POST',
+          body: JSON.stringify({ target_id: studioTargetID, source_id: studioMerging.id }),
+        });
+        setStudioMerging(null);
+        setRefresh((v) => v + 1);
+        notify('厂牌已合并');
+      },
+    });
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageToolbar>
         <span className="flex items-center gap-2 text-[12.5px] text-ink-soft">
-          <TagIcon size={15} className="text-accent-ink" />
-          审核自动建档的标签，合并同义写法并维护别名
+          {kind === 'tags' ? (
+            <TagIcon size={15} className="text-accent-ink" />
+          ) : (
+            <Building2 size={15} className="text-accent-ink" />
+          )}
+          {kind === 'tags'
+            ? '审核自动建档的标签，合并同义写法并维护别名'
+            : '厂牌规范名与别名：合并同义写法，条目上统一存规范名'}
         </span>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            size="sm"
+            variant={kind === 'tags' ? 'primary' : undefined}
+            onClick={() => switchKind('tags')}
+          >
+            标签
+          </Button>
+          <Button
+            size="sm"
+            variant={kind === 'studios' ? 'primary' : undefined}
+            onClick={() => switchKind('studios')}
+          >
+            厂牌
+          </Button>
+        </div>
         <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
           <SearchField
             value={search}
             onChange={setSearch}
-            placeholder="搜索标签或别名…"
+            placeholder={kind === 'tags' ? '搜索标签或别名…' : '搜索厂牌或别名…'}
             className="w-full sm:w-56"
           />
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            <Plus size={13} /> 新建标签
-          </Button>
+          {kind === 'tags' && (
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              <Plus size={13} /> 新建标签
+            </Button>
+          )}
         </div>
       </PageToolbar>
 
-      <div className="flex shrink-0 flex-wrap gap-1.5">
-        {statusFilters.map((item) => (
-          <Button
-            key={item.value || 'all'}
-            size="sm"
-            variant={item.value === status ? 'primary' : undefined}
-            onClick={() => setStatus(item.value)}
-          >
-            {item.label}
-          </Button>
-        ))}
-      </div>
+      {kind === 'tags' && (
+        <div className="flex shrink-0 flex-wrap gap-1.5">
+          {statusFilters.map((item) => (
+            <Button
+              key={item.value || 'all'}
+              size="sm"
+              variant={item.value === status ? 'primary' : undefined}
+              onClick={() => setStatus(item.value)}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div className="panel min-h-0 flex-1 overflow-y-auto p-4">
-        {loading && items.length === 0 ? (
+        {kind === 'studios' ? (
+          loading && studios.length === 0 ? (
+            <Loading />
+          ) : error ? (
+            <ErrorState text={error} onRetry={() => setRefresh((v) => v + 1)} />
+          ) : studios.length === 0 ? (
+            <Empty
+              text="还没有登记厂牌，刮削或关键词命中厂牌后会自动出现在这里"
+              icon={<Building2 size={20} />}
+            />
+          ) : (
+            <div className="flex flex-col gap-2">
+              {studios.map((studio) => (
+                <div
+                  key={studio.id}
+                  className="flex flex-col gap-2 rounded-xl border border-line bg-tint px-3 py-2.5 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-[12.5px] text-ink" title={studio.name}>
+                        {studio.name}
+                      </span>
+                      <Badge>{studio.count} 部</Badge>
+                    </div>
+                    <div
+                      className="mt-1 truncate text-[10.5px] text-ink-mute"
+                      title={studio.aliases.join(' / ')}
+                    >
+                      {studio.aliases.length ? `别名：${studio.aliases.join(' / ')}` : '无别名'}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <IconButton
+                      title="编辑别名"
+                      onClick={() => {
+                        setStudioAlias('');
+                        setStudioEditing(studio);
+                      }}
+                    >
+                      <Pencil size={13} />
+                    </IconButton>
+                    <IconButton
+                      title="合并到其他厂牌"
+                      onClick={() => {
+                        setStudioTargetID(0);
+                        setStudioMerging(studio);
+                      }}
+                    >
+                      <Merge size={13} />
+                    </IconButton>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : loading && items.length === 0 ? (
           <Loading />
         ) : error ? (
           <ErrorState text={error} onRetry={() => setRefresh((v) => v + 1)} />
@@ -332,6 +536,9 @@ export default function TagsPage({ notify }: { notify: (text: string) => void })
                     </IconButton>
                     <IconButton title="合并到其他标签" onClick={() => openMerge(tag)}>
                       <Merge size={13} />
+                    </IconButton>
+                    <IconButton title="拆分为新标签" onClick={() => openSplit(tag)}>
+                      <Scissors size={13} />
                     </IconButton>
                   </div>
                 </div>
@@ -524,6 +731,169 @@ export default function TagsPage({ notify }: { notify: (text: string) => void })
           </Field>
           <p className="mt-2 text-[11px] leading-5 text-ink-mute">
             合并会改写全部条目关联、吸收源标签的别名，然后删除源标签，无法撤销。
+          </p>
+        </Modal>
+      )}
+
+      {splitting && (
+        <Modal
+          title={`拆分标签「${splitting.label_zh}」`}
+          onClose={() => setSplitting(null)}
+          footer={
+            <>
+              <Button onClick={() => setSplitting(null)}>取消</Button>
+              <Button variant="primary" onClick={() => void submitSplit()} disabled={busy}>
+                拆分
+              </Button>
+            </>
+          }
+        >
+          <div className="flex flex-col gap-3">
+            <p className="text-[11px] leading-5 text-ink-mute">
+              会新建一条启用状态的规范词，并把填写的别名与条目关联从源标签迁过去；源标签其余部分保持不变。
+            </p>
+            <Field label="新标签中文名" hint="必填">
+              <input
+                value={splitForm.label_zh}
+                onChange={(event) => setSplitForm({ ...splitForm, label_zh: event.target.value })}
+                className="w-full"
+                autoFocus
+              />
+            </Field>
+            <Field label="英文名" hint="选填">
+              <input
+                value={splitForm.label_en}
+                onChange={(event) => setSplitForm({ ...splitForm, label_en: event.target.value })}
+                className="w-full"
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="作用域">
+                <select
+                  value={splitForm.scope}
+                  onChange={(event) => setSplitForm({ ...splitForm, scope: event.target.value })}
+                  className="w-full"
+                >
+                  {scopes.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="迁移条目 ID" hint="逗号分隔，可留空">
+                <input
+                  value={splitForm.metadata_ids}
+                  onChange={(event) =>
+                    setSplitForm({ ...splitForm, metadata_ids: event.target.value })
+                  }
+                  className="w-full"
+                  placeholder="如 12,15"
+                />
+              </Field>
+            </div>
+            <Field label="迁移的别名" hint="逗号或换行分隔，命中即归一到新标签">
+              <textarea
+                value={splitForm.aliases}
+                onChange={(event) => setSplitForm({ ...splitForm, aliases: event.target.value })}
+                rows={2}
+                className="w-full"
+              />
+            </Field>
+          </div>
+        </Modal>
+      )}
+
+      {studioEditing && (
+        <Modal
+          title={`编辑厂牌「${studioEditing.name}」`}
+          onClose={() => setStudioEditing(null)}
+          footer={<Button onClick={() => setStudioEditing(null)}>关闭</Button>}
+        >
+          <Field label="别名" hint={`当前关联 ${studioEditing.count} 部；命中别名时归一到这条厂牌`}>
+            <div className="flex flex-wrap gap-1.5">
+              {studioEditing.aliases.map((alias) => (
+                <span
+                  key={alias}
+                  className="flex items-center gap-1 rounded-lg border border-line bg-canvas/60 px-2 py-1 text-[11px] text-ink-soft"
+                >
+                  {alias}
+                  <button
+                    type="button"
+                    className="text-ink-mute transition-colors hover:text-rose-ink"
+                    onClick={() => void studioAliasAction(studioEditing, alias, 'detach')}
+                    aria-label={`删除别名 ${alias}`}
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+              {studioEditing.aliases.length === 0 && (
+                <span className="text-[11px] text-ink-mute">暂无别名</span>
+              )}
+            </div>
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <input
+                value={studioAlias}
+                onChange={(event) => setStudioAlias(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    if (studioAlias.trim()) {
+                      void studioAliasAction(studioEditing, studioAlias.trim(), 'attach');
+                    }
+                  }
+                }}
+                placeholder="新增别名后回车"
+                aria-label="新增厂牌别名"
+                className="min-w-0 flex-1"
+              />
+              <Button
+                size="sm"
+                onClick={() =>
+                  studioAlias.trim() &&
+                  void studioAliasAction(studioEditing, studioAlias.trim(), 'attach')
+                }
+                disabled={!studioAlias.trim()}
+              >
+                <Plus size={12} /> 添加
+              </Button>
+            </div>
+          </Field>
+        </Modal>
+      )}
+
+      {studioMerging && (
+        <Modal
+          title={`合并厂牌「${studioMerging.name}」`}
+          onClose={() => setStudioMerging(null)}
+          footer={
+            <>
+              <Button onClick={() => setStudioMerging(null)}>取消</Button>
+              <Button variant="primary" onClick={submitStudioMerge} disabled={!studioTargetID}>
+                下一步
+              </Button>
+            </>
+          }
+        >
+          <Field label="合并到" hint="只列出当前筛选结果里的其他厂牌">
+            <select
+              value={studioTargetID}
+              onChange={(event) => setStudioTargetID(Number(event.target.value))}
+              className="w-full"
+            >
+              <option value={0}>选择目标厂牌…</option>
+              {studios
+                .filter((item) => item.id !== studioMerging.id)
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {item.count} 部
+                  </option>
+                ))}
+            </select>
+          </Field>
+          <p className="mt-2 text-[11px] leading-5 text-ink-mute">
+            合并会把条目上的厂牌改写成目标规范名、吸收来源别名，然后删除来源厂牌，无法撤销。
           </p>
         </Modal>
       )}

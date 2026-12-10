@@ -28,6 +28,7 @@ import {
   type MediaFile,
   type Metadata,
   type Page,
+  type Tag,
 } from '../api';
 import { BatchImportModal } from '../components/BatchImport';
 import {
@@ -51,9 +52,8 @@ import { useUrlParams } from '../urlState';
 interface Detail {
   item: Metadata;
   comments: { id: number; body: string; created_at: string; updated_at: string }[];
-  user_tags: { id: number; name: string }[];
   files: MediaFile[];
-  favorite_name: string;
+  favorite: boolean;
 }
 
 const editableFields = [
@@ -167,6 +167,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
   const [locks, setLocks] = useState<string[]>([]);
   const [comment, setComment] = useState('');
   const [newTag, setNewTag] = useState('');
+  const [tagCandidates, setTagCandidates] = useState<Tag[]>([]);
   const [selectMode, setSelectMode] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [importing, setImporting] = useState(false);
@@ -288,6 +289,54 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
     }
   };
 
+  // 标签候选：输入停顿后按已启用的规范词搜索；也允许自由文本，后端会自动建档为 pending。
+  useEffect(() => {
+    if (!selected) return;
+    let cancelled = false;
+    const keyword = newTag.trim();
+    const timer = setTimeout(() => {
+      api<Page<Tag>>(`/api/tags${query({ status: 'active', q: keyword, limit: 12 })}`)
+        .then((res) => {
+          if (!cancelled) setTagCandidates(res.items ?? []);
+        })
+        .catch(() => {
+          if (!cancelled) setTagCandidates([]);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [newTag, selected]);
+
+  const saveTags = async (tags: string[]) => {
+    if (!detail) return;
+    try {
+      await api(`/api/metadata/${detail.item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ tags }),
+      });
+      notify('标签已更新');
+      reload();
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
+
+  const addTag = () => {
+    if (!detail) return;
+    const value = newTag.trim();
+    if (!value) return;
+    setNewTag('');
+    if (detail.item.tags.some((tag) => tag.toLowerCase() === value.toLowerCase())) return;
+    void saveTags([...detail.item.tags, value]);
+  };
+
+  const removeTag = (name: string) => {
+    if (!detail) return;
+    void saveTags(detail.item.tags.filter((tag) => tag !== name));
+  };
+
   const save = async () => {
     if (!detail) return;
     const changed: Record<string, unknown> = {};
@@ -354,7 +403,7 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
 
   const page = Math.floor(offset / limit) + 1;
   const pages = Math.max(1, Math.ceil(total / limit));
-  const isFavorite = detail?.user_tags.some((t) => t.name === detail.favorite_name) ?? false;
+  const isFavorite = detail?.favorite ?? false;
   const score = detail ? Object.entries(detail.item.scores ?? {}) : [];
 
   const togglePick = (id: number) => {
@@ -927,20 +976,14 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                 <span>系列 {detail.item.series || '—'}</span>
               </div>
               <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4">
-                {detail.user_tags.map((tag) => (
+                {detail.item.tags.map((tag) => (
                   <button
-                    key={tag.id}
+                    key={tag}
                     className="group flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-[11px] text-ink-soft transition-colors hover:border-rose-500/40 hover:text-rose-ink"
-                    onClick={() =>
-                      enqueue(
-                        `/api/metadata/${detail.item.id}/tags`,
-                        { tag: tag.name, action: 'detach' },
-                        '已移除标签',
-                      )
-                    }
+                    onClick={() => removeTag(tag)}
                     title="点击移除标签"
                   >
-                    {tag.name}
+                    {tag}
                     <span className="text-ink-mute group-hover:text-rose-ink">×</span>
                   </button>
                 ))}
@@ -948,18 +991,22 @@ export default function MetadataPage({ notify }: { notify: (text: string) => voi
                   value={newTag}
                   onChange={(e) => setNewTag(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key !== 'Enter' || !newTag.trim()) return;
-                    enqueue(
-                      `/api/metadata/${detail.item.id}/tags`,
-                      { tag: newTag.trim(), action: 'attach' },
-                      '已添加标签',
-                    );
-                    setNewTag('');
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    addTag();
                   }}
-                  placeholder="+ 标签"
+                  list="metadata-tag-candidates"
+                  placeholder="+ 标签（可搜索或新写）"
                   aria-label="新标签"
-                  className="w-24 px-2 py-1 text-[11px]"
+                  className="w-40 px-2 py-1 text-[11px]"
                 />
+                <datalist id="metadata-tag-candidates">
+                  {tagCandidates.map((candidate) => (
+                    <option key={candidate.id} value={candidate.label_zh}>
+                      {candidate.count} 部
+                    </option>
+                  ))}
+                </datalist>
                 <button
                   onClick={() =>
                     enqueue(

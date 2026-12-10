@@ -48,7 +48,7 @@ func (s *Store) Close() error { return s.DB.Close() }
 
 // schemaVersion 是数据库结构版本。项目处于起步阶段，数据可以丢弃：
 // 版本不符时整体重建，不做逐列/逐表迁移。
-const schemaVersion = 2
+const schemaVersion = 3
 
 func (s *Store) migrate(ctx context.Context) error {
 	var version int
@@ -77,8 +77,8 @@ func (s *Store) resetSchema(ctx context.Context) error {
 	defer func() { _, _ = s.DB.ExecContext(ctx, `PRAGMA foreign_keys=ON`) }()
 	tables := []string{
 		"settings", "metadata", "libraries", "media_files", "resources", "tasks", "task_logs",
-		"feeds", "feed_items", "schedules", "comments", "user_tags", "cn_keywords",
-		"metadata_user_tags", "actors", "metadata_actors", "actor_user_tags", "thumbnails",
+		"feeds", "feed_items", "schedules", "comments", "cn_keywords",
+		"actors", "metadata_actors", "actor_tags", "studios", "thumbnails",
 		"library_scan_state", "app_logs", "tags", "tag_aliases", "metadata_tags",
 		"metadata_rebuild",
 	}
@@ -226,10 +226,6 @@ CREATE TABLE IF NOT EXISTS comments (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS user_tags (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL UNIQUE
-);
 CREATE TABLE IF NOT EXISTS cn_keywords (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   keyword TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -238,11 +234,6 @@ CREATE TABLE IF NOT EXISTS cn_keywords (
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS metadata_user_tags (
-  metadata_id INTEGER NOT NULL REFERENCES metadata(id) ON DELETE CASCADE,
-  tag_id INTEGER NOT NULL REFERENCES user_tags(id) ON DELETE CASCADE,
-  PRIMARY KEY(metadata_id, tag_id)
 );
 CREATE INDEX IF NOT EXISTS idx_metadata_updated ON metadata(updated_at DESC);
 -- 无番号的国产/欧美条目共用空 number，唯一性只能落在非空值上。
@@ -298,10 +289,19 @@ CREATE TABLE IF NOT EXISTS metadata_actors (
   PRIMARY KEY(metadata_id, actor_id)
 );
 CREATE INDEX IF NOT EXISTS idx_metadata_actors_actor ON metadata_actors(actor_id);
-CREATE TABLE IF NOT EXISTS actor_user_tags (
+CREATE TABLE IF NOT EXISTS actor_tags (
   actor_id INTEGER NOT NULL REFERENCES actors(id) ON DELETE CASCADE,
-  tag_id INTEGER NOT NULL REFERENCES user_tags(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
   PRIMARY KEY(actor_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS idx_actor_tags_tag ON actor_tags(tag_id);
+-- 厂牌注册表：metadata.studio 存规范名，别名只在这里登记。
+CREATE TABLE IF NOT EXISTS studios (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  aliases TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS thumbnails (
   metadata_id INTEGER PRIMARY KEY REFERENCES metadata(id) ON DELETE CASCADE,

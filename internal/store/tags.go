@@ -30,9 +30,17 @@ func (s *Store) syncMetadataTags(ctx context.Context, metadataID int64, raw []st
 	return labels, nil
 }
 
+// favoriteTagKey 是收藏标签的稳定键：改配置只换展示名，身份与关联都不变。
+const favoriteTagKey = "system:favorite"
+
 // replaceMetadataTags 先清空再按顺序重建关联；去重与截断都在这里完成。
 func replaceMetadataTags(ctx context.Context, tx *sql.Tx, metadataID int64, raw []string, region, source string) (model.StringList, error) {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM metadata_tags WHERE metadata_id=?`, metadataID); err != nil {
+	// 系统标签由专用入口维护：刮削重写标签时不能把收藏一起抹掉。
+	del := `DELETE FROM metadata_tags WHERE metadata_id=?`
+	if source != "manual" {
+		del += ` AND tag_id NOT IN (SELECT id FROM tags WHERE key LIKE 'system:%')`
+	}
+	if _, err := tx.ExecContext(ctx, del, metadataID); err != nil {
 		return nil, fmt.Errorf("清理标签关联失败: %w", err)
 	}
 	scope := regionScope(region)
@@ -205,4 +213,74 @@ func tagSource(m *model.Metadata) string {
 		}
 	}
 	return "auto"
+}
+
+// EnsureFavoriteTag 确保收藏标签存在且展示名与热配置一致，返回其 id。
+// 收藏只是键固定的系统标签：改配置只换名字，条目关联不会丢。
+func (s *Store) EnsureFavoriteTag(ctx context.Context, label string) (int64, error) {
+	label = tagnorm.Display(label)
+	if label == "" {
+		label = "收藏"
+	}
+	var id int64
+	var current string
+	err := s.DB.QueryRowContext(ctx, `SELECT id,label_zh FROM tags WHERE key=?`, favoriteTagKey).Scan(&id, &current)
+	if err != nil && err != sql.ErrNoRows {
+		return 0, fmt.Errorf("查询收藏标签失败: %w", err)
+	}
+	if err == nil && current == label {
+		return id, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if id == 0 {
+		ts := now()
+		res, err := tx.ExecContext(ctx, `INSERT INTO tags(key,label_zh,label_en,scope,status,created_at,updated_at)
+			VALUES(?,?,'','global','active',?,?)`, favoriteTagKey, label, ts, ts)
+		if err != nil {
+			return 0, fmt.Errorf("创建收藏标签失败: %w", err)
+		}
+		if id, err = res.LastInsertId(); err != nil {
+			return 0, err
+		}
+	} else if _, err := tx.ExecContext(ctx, `UPDATE tags SET label_zh=?,status='active',updated_at=? WHERE id=?`,
+		label, now(), id); err != nil {
+		return 0, fmt.Errorf("更新收藏标签失败: %w", err)
+	}
+	// 配置里的名字同时作为全局别名：手动写上这个名字也会落到收藏标签。
+	if err := bindAliases(ctx, tx, id, "global", []string{label}, "favorite", false); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("保存收藏标签失败: %w", err)
+	}
+	return id, nil
+}
+
+// SetFavorite 挂载或卸载收藏标签。
+func (s *Store) SetFavorite(ctx context.Context, metadataID int64, label string, on bool) error {
+	tagID, err := s.EnsureFavoriteTag(ctx, label)
+	if err != nil {
+		return err
+	}
+	if on {
+		_, err = s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_tags(metadata_id,tag_id,source) VALUES(?,?,'favorite')`,
+			metadataID, tagID)
+	} else {
+		_, err = s.DB.ExecContext(ctx, `DELETE FROM metadata_tags WHERE metadata_id=? AND tag_id=?`, metadataID, tagID)
+	}
+	return err
+}
+
+// IsFavorite 判断条目是否挂了收藏标签。
+func (s *Store) IsFavorite(ctx context.Context, metadataID int64) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM metadata_tags mt JOIN tags t ON t.id=mt.tag_id
+		WHERE mt.metadata_id=? AND t.key=?`, metadataID, favoriteTagKey).Scan(&n)
+	return n > 0, err
 }

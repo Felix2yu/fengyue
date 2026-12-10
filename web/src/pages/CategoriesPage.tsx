@@ -37,6 +37,7 @@ export default function CategoriesPage({
   onNavigate: (tab: Tab, query?: string) => void;
 }) {
   const [groups, setGroups] = useState<Groups>({});
+  const [pendingTags, setPendingTags] = useState(0);
   const [active, setActive] = useState('studio');
   const [search, setSearch] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -45,10 +46,11 @@ export default function CategoriesPage({
 
   useEffect(() => {
     let cancelled = false;
-    api<{ groups: Groups }>('/api/categories')
+    api<{ groups: Groups; pending_tags?: number }>('/api/categories')
       .then((res) => {
         if (cancelled) return;
         setGroups(res.groups ?? {});
+        setPendingTags(res.pending_tags ?? 0);
         setLoadError('');
         setLoading(false);
       })
@@ -85,6 +87,15 @@ export default function CategoriesPage({
           />
         </div>
       </PageToolbar>
+
+      {pendingTags > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] text-ink-soft">
+          <span>有 {pendingTags} 个自动建档的标签等待审核，审核通过后才会进入标签导航</span>
+          <Button size="sm" className="ml-auto" onClick={() => onNavigate('tags')}>
+            去审核
+          </Button>
+        </div>
+      )}
 
       <div className="flex shrink-0 flex-wrap gap-1.5">
         {tabs.map((tab) => (

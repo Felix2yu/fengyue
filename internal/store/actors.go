@@ -106,9 +106,9 @@ func (s *Store) ListActors(ctx context.Context, f ActorFilter) ([]model.Actor, i
 		args = append(args, like, like)
 	}
 	if f.Tag != "" {
-		where = append(where, `EXISTS(SELECT 1 FROM actor_user_tags aut JOIN user_tags ut ON ut.id=aut.tag_id
-			WHERE aut.actor_id=a.id AND ut.name=?)`)
-		args = append(args, f.Tag)
+		where = append(where, `EXISTS(SELECT 1 FROM actor_tags at JOIN tags t ON t.id=at.tag_id
+			WHERE at.actor_id=a.id AND (t.label_zh=? COLLATE NOCASE OR t.label_en=? COLLATE NOCASE))`)
+		args = append(args, f.Tag, f.Tag)
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
@@ -171,9 +171,10 @@ func (s *Store) attachActorTags(ctx context.Context, actors []model.Actor) error
 	return nil
 }
 
+// ActorTags 返回演员挂载的规范标签；ID 是标签 id，Name 是中文规范名。
 func (s *Store) ActorTags(ctx context.Context, id int64) ([]model.UserTag, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT ut.id,ut.name FROM user_tags ut JOIN actor_user_tags aut ON aut.tag_id=ut.id
-		WHERE aut.actor_id=? ORDER BY ut.name`, id)
+	rows, err := s.DB.QueryContext(ctx, `SELECT t.id,t.label_zh FROM tags t JOIN actor_tags at ON at.tag_id=t.id
+		WHERE at.actor_id=? ORDER BY t.label_zh`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -347,8 +348,8 @@ func (s *Store) MergeActor(ctx context.Context, targetID, sourceID int64) error 
 		SELECT metadata_id,? FROM metadata_actors WHERE actor_id=?`, targetID, sourceID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO actor_user_tags(actor_id,tag_id)
-		SELECT ?,tag_id FROM actor_user_tags WHERE actor_id=?`, targetID, sourceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO actor_tags(actor_id,tag_id)
+		SELECT ?,tag_id FROM actor_tags WHERE actor_id=?`, targetID, sourceID); err != nil {
 		return err
 	}
 	aliases := append(model.StringList{}, target.Aliases...)
@@ -444,23 +445,24 @@ func (s *Store) SetActorAlias(ctx context.Context, actorID int64, alias string, 
 	return err
 }
 
+// SetActorTag 挂载或卸载演员标签。标签走统一规范词体系，未知写法自动建档为 pending。
 func (s *Store) SetActorTag(ctx context.Context, actorID int64, tagName string, attach bool) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO user_tags(name) VALUES(?)`, tagName); err != nil {
+	tagID, _, err := resolveTagID(ctx, tx, tagName, "global", "manual")
+	if err != nil {
 		return err
 	}
-	var tagID int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM user_tags WHERE name=?`, tagName).Scan(&tagID); err != nil {
-		return err
+	if tagID == 0 {
+		return fmt.Errorf("标签不能为空")
 	}
 	if attach {
-		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO actor_user_tags(actor_id,tag_id) VALUES(?,?)`, actorID, tagID)
+		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO actor_tags(actor_id,tag_id) VALUES(?,?)`, actorID, tagID)
 	} else {
-		_, err = tx.ExecContext(ctx, `DELETE FROM actor_user_tags WHERE actor_id=? AND tag_id=?`, actorID, tagID)
+		_, err = tx.ExecContext(ctx, `DELETE FROM actor_tags WHERE actor_id=? AND tag_id=?`, actorID, tagID)
 	}
 	if err != nil {
 		return err

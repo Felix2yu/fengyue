@@ -51,7 +51,6 @@ type MetadataFilter struct {
 	Limit       int
 	Sort        string
 	Order       string
-	FavoriteTag string
 }
 
 // CategoryCount 是分类菜单的一项：值 + 挂载条目数。标签项额外带上规范词 id，供精确筛选。
@@ -129,6 +128,12 @@ func (s *Store) UpsertMetadata(ctx context.Context, m *model.Metadata) (int64, e
 	if strings.TrimSpace(m.Region) == "" {
 		m.Region = model.RegionJP
 	}
+	// 厂牌先归一到注册表规范名，别名与合并结果才能真正落到条目上。
+	studio, err := s.resolveStudioName(ctx, m.Studio)
+	if err != nil {
+		return 0, err
+	}
+	m.Studio = studio
 	existing, err := s.findExisting(ctx, m)
 	if err != nil {
 		return 0, err
@@ -193,8 +198,13 @@ func (s *Store) UpdateMetadata(ctx context.Context, m *model.Metadata) error {
 		}
 		m.Tags = tags
 	}
+	studio, err := s.resolveStudioName(ctx, m.Studio)
+	if err != nil {
+		return err
+	}
+	m.Studio = studio
 	m.UpdatedAt = now()
-	_, err := s.DB.ExecContext(ctx, `UPDATE metadata SET title_key=?,region=?,title=?,release_date=?,studio=?,publisher=?,series=?,director=?,
+	_, err = s.DB.ExecContext(ctx, `UPDATE metadata SET title_key=?,region=?,title=?,release_date=?,studio=?,publisher=?,series=?,director=?,
 		actors=?,plot=?,poster_url=?,thumb_url=?,fanart=?,scores=?,raw=?,field_sources=?,
 		locked_fields=?,updated_at=? WHERE id=?`,
 		m.TitleKey, m.Region, m.Title, m.ReleaseDate, m.Studio, m.Publisher, m.Series, m.Director, m.Actors,
@@ -254,6 +264,11 @@ func (s *Store) ApplyKeywordHits(ctx context.Context, id int64, hits []model.Key
 		newStudio := m.Studio
 		if newStudio == "" {
 			newStudio = studio
+		}
+		if resolved, err := s.resolveStudioName(ctx, newStudio); err != nil {
+			return false, err
+		} else {
+			newStudio = resolved
 		}
 		if _, err := s.DB.ExecContext(ctx, `UPDATE metadata SET studio=?,actors=? WHERE id=?`,
 			newStudio, actors, id); err != nil {
@@ -369,13 +384,15 @@ func (s *Store) ListMetadata(ctx context.Context, f MetadataFilter) ([]model.Met
 		where = append(where, `EXISTS(SELECT 1 FROM media_files mf WHERE mf.metadata_id=m.id AND mf.library_id=?)`)
 		args = append(args, f.LibraryID)
 	}
-	if f.Favorite != nil && f.FavoriteTag != "" {
+	// 收藏是键固定的系统标签，筛选用 tag 身份而不是展示名。
+	if f.Favorite != nil {
 		if *f.Favorite {
-			where = append(where, `EXISTS(SELECT 1 FROM metadata_user_tags mut JOIN user_tags ut ON ut.id=mut.tag_id WHERE mut.metadata_id=m.id AND ut.name=?)`)
+			where = append(where, `EXISTS(SELECT 1 FROM metadata_tags mt JOIN tags t ON t.id=mt.tag_id
+				WHERE mt.metadata_id=m.id AND t.key='`+favoriteTagKey+`')`)
 		} else {
-			where = append(where, `NOT EXISTS(SELECT 1 FROM metadata_user_tags mut JOIN user_tags ut ON ut.id=mut.tag_id WHERE mut.metadata_id=m.id AND ut.name=?)`)
+			where = append(where, `NOT EXISTS(SELECT 1 FROM metadata_tags mt JOIN tags t ON t.id=mt.tag_id
+				WHERE mt.metadata_id=m.id AND t.key='`+favoriteTagKey+`')`)
 		}
-		args = append(args, f.FavoriteTag)
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
@@ -523,10 +540,6 @@ func (s *Store) MergeMetadata(ctx context.Context, targetID, sourceID int64) err
 		SELECT ?,body,created_at,updated_at FROM comments WHERE metadata_id=?`, targetID, sourceID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_user_tags(metadata_id,tag_id)
-		SELECT ?,tag_id FROM metadata_user_tags WHERE metadata_id=?`, targetID, sourceID); err != nil {
-		return err
-	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_tags(metadata_id,tag_id,source)
 		SELECT ?,tag_id,source FROM metadata_tags WHERE metadata_id=?`, targetID, sourceID); err != nil {
 		return err
@@ -537,53 +550,7 @@ func (s *Store) MergeMetadata(ctx context.Context, targetID, sourceID int64) err
 	if _, err := tx.ExecContext(ctx, `DELETE FROM comments WHERE metadata_id=?`, sourceID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM metadata_user_tags WHERE metadata_id=?`, sourceID); err != nil {
-		return err
-	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM metadata WHERE id=?`, sourceID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// Tags 返回条目的用户标签。
-func (s *Store) TagsForMetadata(ctx context.Context, id int64) ([]model.UserTag, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT ut.id,ut.name FROM user_tags ut JOIN metadata_user_tags mut ON mut.tag_id=ut.id WHERE mut.metadata_id=? ORDER BY ut.name`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.UserTag{}
-	for rows.Next() {
-		var t model.UserTag
-		if err := rows.Scan(&t.ID, &t.Name); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-// SetMetadataTag 挂载或卸载用户标签。
-func (s *Store) SetMetadataTag(ctx context.Context, metadataID int64, tagName string, attach bool) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO user_tags(name) VALUES(?)`, tagName); err != nil {
-		return err
-	}
-	var tagID int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM user_tags WHERE name=?`, tagName).Scan(&tagID); err != nil {
-		return err
-	}
-	if attach {
-		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_user_tags(metadata_id,tag_id) VALUES(?,?)`, metadataID, tagID)
-	} else {
-		_, err = tx.ExecContext(ctx, `DELETE FROM metadata_user_tags WHERE metadata_id=? AND tag_id=?`, metadataID, tagID)
-	}
-	if err != nil {
 		return err
 	}
 	return tx.Commit()

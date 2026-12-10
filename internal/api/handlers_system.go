@@ -30,7 +30,7 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   GET  /api/health                 就绪探测（免鉴权）
   GET  /api/stats                  全局计数（片库/文件/库/订阅/任务）
   GET  /api/metadata               分页浏览番号条目
-  GET  /api/metadata/{id}          条目详情（含 raw 与来源）
+  GET  /api/metadata/{id}          条目详情（含 raw、来源与 favorite 布尔）
   GET  /api/metadata/{id}/cover    封面图：WebP 缓存/本地资源/媒体目录优先，远程回退
   POST /api/metadata/{id}/cover/refresh 清除该条目的 WebP 封面缓存
   POST /api/libraries/{id}/activity 标记媒体库磁盘已活动（外部改盘后调用）
@@ -39,12 +39,17 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   GET  /api/libraries              媒体库列表（region 为建库时指定的片区）
   GET  /api/tasks?status=failed    查询任务状态
   GET  /api/config                 查看热配置（来源与字段优先级）
-  GET  /api/categories             演员/标签/片商/发行商/系列/导演聚合计数
+  GET  /api/categories             演员/标签/片商/发行商/系列/导演聚合计数（pending_tags 为待审核数）
   GET  /api/tags?status=&q=        标签规范词列表（含别名与挂载数）
   POST /api/tags                   {"label_zh":"巨乳","label_en":"Big Tits","aliases":["big-tits"]}
   PATCH /api/tags/{id}             改中文名/英文名/作用域/状态（active 审核通过、hidden 隐藏）
   POST /api/tags/{id}/merge        {"target_id":5} 合并标签，不可撤销
+  POST /api/tags/{id}/split        {"label_zh":"新词","aliases":["x"],"metadata_ids":[1,2]}
+                                   从源标签拆出新规范词，迁移指定别名与条目关联
   POST /api/tags/{id}/aliases      {"alias":"x","action":"attach|detach"}
+  GET  /api/studios?q=             厂牌规范名列表（含别名与挂载数）
+  POST /api/studios/merge          {"target_id":1,"source_id":2} 合并厂牌，改写条目 studio
+  POST /api/studios/{id}/aliases   {"alias":"x","action":"attach|detach"}
   GET  /api/cn-keywords            国产关键词归一表（keyword + kind + synonyms）
   POST /api/cn-keywords            {"keyword":"麻豆传媒","kind":"tag","synonyms":["麻豆","MD"]}
                                    kind：tag 写标签、studio 写厂牌、actor 写演员
@@ -72,7 +77,7 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
   POST /api/actors/{id}/scrape     演员刮削入队
   POST /api/actors/batch/scrape    {"ids":[1,2]} 批量刮削
   POST /api/actors/merge           {"target_id":1,"source_id":2} 合并同一人的多个艺名
-  POST /api/actors/{id}/tags       {"tag":"标签","action":"attach|detach"}
+  POST /api/actors/{id}/tags       {"tag":"标签","action":"attach|detach"} 走统一规范词
   POST /api/actors/{id}/aliases    {"alias":"艺名","action":"attach|detach"}
 
 媒体库与整理：
@@ -93,12 +98,7 @@ token 在容器首次启动时打印到 docker logs，也可从数据目录 toke
 
 // handleStats 用一次查询供齐首页所需的计数，替代前端十余个分页请求。
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	cfg, err := s.store.GetSettings(r.Context())
-	if err != nil {
-		s.internalError(w, "handleStats", err)
-		return
-	}
-	stats, err := s.store.GetStats(r.Context(), cfg.FeatureTags.Favorite)
+	stats, err := s.store.GetStats(r.Context())
 	if err != nil {
 		s.internalError(w, "handleStats", err)
 		return
@@ -162,6 +162,12 @@ func (s *Server) handlePatchConfig(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	// 收藏是键固定的系统标签：改名只换展示名，已有收藏关联保持不变。
+	if cfg.FeatureTags.Favorite != "" {
+		if _, err := s.store.EnsureFavoriteTag(r.Context(), cfg.FeatureTags.Favorite); err != nil {
+			log.Printf("同步收藏标签失败: %v", err)
+		}
 	}
 	// 热配置即时生效：通知 worker 监督者按新并发数增减 worker。
 	s.engine.NotifyConfigChanged()

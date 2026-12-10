@@ -85,6 +85,16 @@ export interface Tag {
   updated_at?: string;
 }
 
+/** 厂牌规范名与别名注册表；条目上的 studio 存的就是规范名。 */
+export interface Studio {
+  id: number;
+  name: string;
+  aliases: string[];
+  count: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface TaskItem {
   id: number;
   type: string;

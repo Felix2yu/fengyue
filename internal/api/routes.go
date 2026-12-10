@@ -45,15 +45,19 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/metadata/{id}/comments", s.handleAddComment)
 	m.HandleFunc("PATCH /api/comments/{id}", s.handleUpdateComment)
 	m.HandleFunc("DELETE /api/comments/{id}", s.handleDeleteComment)
-	m.HandleFunc("POST /api/metadata/{id}/tags", s.handleMetadataTag)
 
 	m.HandleFunc("GET /api/tags", s.handleListCanonicalTags)
 	m.HandleFunc("POST /api/tags", s.handleCreateTag)
 	m.HandleFunc("GET /api/tags/{id}", s.handleGetTag)
 	m.HandleFunc("PATCH /api/tags/{id}", s.handleUpdateTag)
 	m.HandleFunc("POST /api/tags/{id}/merge", s.handleMergeTag)
+	m.HandleFunc("POST /api/tags/{id}/split", s.handleSplitTag)
 	m.HandleFunc("POST /api/tags/{id}/aliases", s.handleTagAlias)
 	m.HandleFunc("GET /api/categories", s.handleListCategories)
+
+	m.HandleFunc("GET /api/studios", s.handleListStudios)
+	m.HandleFunc("POST /api/studios/merge", s.handleMergeStudios)
+	m.HandleFunc("POST /api/studios/{id}/aliases", s.handleStudioAlias)
 
 	m.HandleFunc("GET /api/cn-keywords", s.handleListCNKeywords)
 	m.HandleFunc("POST /api/cn-keywords", s.handleCreateCNKeyword)

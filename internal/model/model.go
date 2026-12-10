@@ -432,10 +432,20 @@ type Comment struct {
 	UpdatedAt  string `json:"updated_at"`
 }
 
-// UserTag 与爬取侧标签隔离，只由用户挂载。
+// UserTag 是挂到演员上的规范标签摘要：ID 是标签 id，Name 是中文规范名。
 type UserTag struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
+}
+
+// Studio 是厂牌规范名与别名注册表；条目上的 studio 字段存规范名。
+type Studio struct {
+	ID        int64      `json:"id"`
+	Name      string     `json:"name"`
+	Aliases   StringList `json:"aliases"`
+	Count     int        `json:"count"`
+	CreatedAt string     `json:"created_at"`
+	UpdatedAt string     `json:"updated_at"`
 }
 
 // Page 是统一的分页响应外壳。

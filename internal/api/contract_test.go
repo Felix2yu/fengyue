@@ -420,6 +420,93 @@ func TestCreateMetadataDuplicateReturnsConflict(t *testing.T) {
 	}
 }
 
+func TestFavoriteSplitAndStudioEndpoints(t *testing.T) {
+	s, handler := newTestServer(t)
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	id, err := s.store.UpsertMetadata(context.Background(), &model.Metadata{
+		Number: "API-001", Studio: "Prestige", Tags: model.StringList{"大胸"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/metadata/" + strconv.FormatInt(id, 10)
+
+	// 收藏写进统一标签体系，详情用 favorite 布尔表达。
+	if w := call(http.MethodPost, "/api/metadata/batch",
+		`{"ids":[`+strconv.FormatInt(id, 10)+`],"action":"favorite"}`); w.Code != http.StatusOK {
+		t.Fatalf("batch favorite = %d %s", w.Code, w.Body.String())
+	}
+	var detail struct {
+		Item     model.Metadata `json:"item"`
+		Favorite bool           `json:"favorite"`
+	}
+	w := call(http.MethodGet, base, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("detail = %d %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if !detail.Favorite {
+		t.Fatalf("详情未返回收藏状态: %s", w.Body.String())
+	}
+	hasFavoriteTag := false
+	for _, label := range detail.Item.Tags {
+		if label == "favorite" {
+			hasFavoriteTag = true
+		}
+	}
+	if !hasFavoriteTag {
+		t.Fatalf("收藏应作为普通标签返回: %v", detail.Item.Tags)
+	}
+
+	// 拆分：从源标签迁走别名与指定条目。
+	var tagsPage struct {
+		Items []model.Tag `json:"items"`
+	}
+	w = call(http.MethodGet, "/api/tags?q=%E5%A4%A7%E8%83%B8", "")
+	if err := json.Unmarshal(w.Body.Bytes(), &tagsPage); err != nil || len(tagsPage.Items) == 0 {
+		t.Fatalf("tag list = %s", w.Body.String())
+	}
+	sourceID := tagsPage.Items[0].ID
+	w = call(http.MethodPost, "/api/tags/"+strconv.FormatInt(sourceID, 10)+"/split",
+		`{"label_zh":"丰满","aliases":["大胸"],"metadata_ids":[`+strconv.FormatInt(id, 10)+`]}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("split = %d %s", w.Code, w.Body.String())
+	}
+	w = call(http.MethodGet, base, "")
+	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	hasSplit := false
+	for _, label := range detail.Item.Tags {
+		if label == "丰满" {
+			hasSplit = true
+		}
+	}
+	if !hasSplit {
+		t.Fatalf("拆分后条目应带上新标签: %v", detail.Item.Tags)
+	}
+
+	// 厂牌注册表：条目写入时自动登记，列表带挂载数。
+	var studios model.Page[model.Studio]
+	w = call(http.MethodGet, "/api/studios", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("studios = %d %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &studios); err != nil {
+		t.Fatal(err)
+	}
+	if studios.Total != 1 || len(studios.Items) != 1 || studios.Items[0].Name != "Prestige" {
+		t.Fatalf("studios = %+v", studios)
+	}
+}
+
 func TestBatchEndpointsRejectOversizedInput(t *testing.T) {
 	_, handler := newTestServer(t)
 	ids := make([]int64, maxBatchItems+1)

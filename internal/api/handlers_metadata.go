@@ -11,11 +11,6 @@ import (
 
 func (s *Server) handleListMetadata(w http.ResponseWriter, r *http.Request) {
 	offset, limit := pageQuery(r)
-	cfg, err := s.store.GetSettings(r.Context())
-	if err != nil {
-		s.internalError(w, "handleListMetadata", err)
-		return
-	}
 	q := r.URL.Query()
 	favorite := boolQuery(r, "favorite")
 	items, total, err := s.store.ListMetadata(r.Context(), store.MetadataFilter{
@@ -25,8 +20,8 @@ func (s *Server) handleListMetadata(w http.ResponseWriter, r *http.Request) {
 		LibraryID: int64(intQuery(r, "library_id")),
 		Studio:    q.Get("studio"), Publisher: q.Get("publisher"),
 		Series: q.Get("series"), Director: q.Get("director"),
-		Favorite: favorite, FavoriteTag: cfg.FeatureTags.Favorite,
-		Offset: offset, Limit: limit, Sort: q.Get("sort_by"), Order: q.Get("order"),
+		Favorite: favorite,
+		Offset:   offset, Limit: limit, Sort: q.Get("sort_by"), Order: q.Get("order"),
 	})
 	if err != nil {
 		s.internalError(w, "handleListMetadata", err)
@@ -45,7 +40,13 @@ func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "handleListCategories", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
+	// 待审核数量挂在分类响应里，前端不必为一条提示再打一次标签接口。
+	pending, err := s.store.CountTagsByStatus(r.Context(), model.TagStatusPending)
+	if err != nil {
+		s.internalError(w, "handleListCategories", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"groups": groups, "pending_tags": pending})
 }
 
 func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {
@@ -250,7 +251,7 @@ func (s *Server) handleGetMetadata(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "handleGetMetadata", err)
 		return
 	}
-	tags, err := s.store.TagsForMetadata(r.Context(), id)
+	favorite, err := s.store.IsFavorite(r.Context(), id)
 	if err != nil {
 		s.internalError(w, "handleGetMetadata", err)
 		return
@@ -260,14 +261,8 @@ func (s *Server) handleGetMetadata(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "handleGetMetadata", err)
 		return
 	}
-	cfg, err := s.store.GetSettings(r.Context())
-	if err != nil {
-		s.internalError(w, "handleGetMetadata", err)
-		return
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"item": m, "comments": comments, "user_tags": tags, "files": files,
-		"favorite_name": cfg.FeatureTags.Favorite,
+		"item": m, "comments": comments, "files": files, "favorite": favorite,
 	})
 }
 
@@ -472,7 +467,7 @@ func (s *Server) handleMetadataBatch(w http.ResponseWriter, r *http.Request) {
 		}
 		switch req.Action {
 		case "favorite", "unfavorite":
-			if err := s.store.SetMetadataTag(r.Context(), id, cfg.FeatureTags.Favorite, req.Action == "favorite"); err != nil {
+			if err := s.store.SetFavorite(r.Context(), id, cfg.FeatureTags.Favorite, req.Action == "favorite"); err != nil {
 				s.internalError(w, "handleMetadataBatch", err)
 				return
 			}
@@ -602,31 +597,4 @@ func (s *Server) handleDeleteComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) handleMetadataTag(w http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	var req struct {
-		Tag    string `json:"tag"`
-		Action string `json:"action"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	attach := req.Action != "detach"
-	if err := s.store.SetMetadataTag(r.Context(), id, strings.TrimSpace(req.Tag), attach); err != nil {
-		s.internalError(w, "handleMetadataTag", err)
-		return
-	}
-	tags, err := s.store.TagsForMetadata(r.Context(), id)
-	if err != nil {
-		s.internalError(w, "handleMetadataTag", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"user_tags": tags})
 }

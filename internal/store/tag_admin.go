@@ -279,6 +279,80 @@ func (s *Store) DetachTagAlias(ctx context.Context, id int64, alias string) erro
 	return nil
 }
 
+// SplitTag 从源标签拆出新的规范词：迁移指定别名与指定条目的关联，源标签其余部分保持不动。
+// 典型场景是自动建档把两个语义揉进了一条，人工把它们分开。
+func (s *Store) SplitTag(ctx context.Context, sourceID int64, t *model.Tag, aliases []string, metadataIDs []int64) (int64, error) {
+	label := tagnorm.Display(t.LabelZH)
+	if label == "" {
+		return 0, fmt.Errorf("中文名不能为空")
+	}
+	labelEN := tagnorm.Display(t.LabelEN)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var sourceScope string
+	if err := tx.QueryRowContext(ctx, `SELECT scope FROM tags WHERE id=?`, sourceID).Scan(&sourceScope); err != nil {
+		if err == sql.ErrNoRows {
+			return 0, fmt.Errorf("源标签不存在")
+		}
+		return 0, err
+	}
+	scope := normalizeTagScope(t.Scope)
+	if strings.TrimSpace(t.Scope) == "" {
+		scope = sourceScope
+	}
+	newID, err := insertTag(ctx, tx, scope, label, labelEN, model.TagStatusActive)
+	if err != nil {
+		return 0, err
+	}
+	names := append([]string{}, aliases...)
+	names = append(names, label)
+	if labelEN != "" {
+		names = append(names, labelEN)
+	}
+	// 先把要迁走的写法从源标签上解除，再绑到新标签，避免同一比较键仍被源占用。
+	for _, name := range names {
+		normalized := tagnorm.Normalize(name)
+		if normalized == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tag_aliases WHERE tag_id=? AND norm_alias=?`,
+			sourceID, normalized); err != nil {
+			return 0, fmt.Errorf("迁移标签别名失败: %w", err)
+		}
+	}
+	if err := bindAliases(ctx, tx, newID, scope, names, "split", false); err != nil {
+		return 0, err
+	}
+	for _, metadataID := range metadataIDs {
+		if metadataID <= 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata_tags(metadata_id,tag_id,source)
+			SELECT metadata_id,?,source FROM metadata_tags WHERE metadata_id=? AND tag_id=?`,
+			newID, metadataID, sourceID); err != nil {
+			return 0, fmt.Errorf("迁移条目关联失败: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM metadata_tags WHERE metadata_id=? AND tag_id=?`,
+			metadataID, sourceID); err != nil {
+			return 0, fmt.Errorf("清理源标签关联失败: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("拆分标签失败: %w", err)
+	}
+	return newID, nil
+}
+
+// CountTagsByStatus 统计指定状态的标签数量，分类页据此提示待审核数量。
+func (s *Store) CountTagsByStatus(ctx context.Context, status string) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM tags WHERE status=?`, status).Scan(&n)
+	return n, err
+}
+
 // insertTag 校验 key 唯一后写入一条规范词。
 func insertTag(ctx context.Context, tx *sql.Tx, scope, labelZH, labelEN, status string) (int64, error) {
 	key := scope + ":" + tagnorm.Normalize(labelZH)
