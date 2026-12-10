@@ -23,6 +23,7 @@ import {
 } from '../components/ui';
 import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
+import { shouldSkipPoll, usePollingPaused } from '../polling';
 
 const statusTone: Record<string, Tone> = {
   pending: 'slate',
@@ -94,6 +95,7 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
   const limit = 50;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const pollingPaused = usePollingPaused();
 
   useEffect(() => {
     let cancelled = false;
@@ -114,9 +116,9 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
         });
     };
     load();
-    // 页面在后台时不轮询，避免长时间停留在其它标签页仍持续拉全表。
+    // 页面在后台或用户正在选中文本时不轮询，避免清掉复制选区。
     const timer = setInterval(() => {
-      if (!document.hidden) load();
+      if (!shouldSkipPoll()) load();
     }, 3000);
     return () => {
       cancelled = true;
@@ -131,9 +133,11 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
   }, [refresh]);
 
   useEffect(() => {
+    // 暂停自动刷新时不再每秒更新计时文本，避免选中内容被重渲染打断。
+    if (pollingPaused) return;
     const timer = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [pollingPaused]);
 
   const elapsed = (task: TaskItem) => {
     if (!task.started_at) return null;
@@ -152,6 +156,8 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
       .then((res) => setLogs(res.items))
       .catch((err: Error) => notify(err.message));
     const timer = setInterval(() => {
+      // 详情里的日志也常被选中复制，同样跳过。
+      if (shouldSkipPoll()) return;
       api<TaskItem>(`/api/tasks/${detailId}`)
         .then(setDetail)
         .catch(() => undefined);
@@ -201,8 +207,8 @@ export default function TasksPage({ notify }: { notify: (text: string) => void }
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageToolbar>
         <span className="status-pill">
-          <span className={`status-dot ${paused ? 'status-dot--paused' : ''}`} />
-          {paused ? 'Worker 已暂停' : '实时刷新中'}
+          <span className={`status-dot ${paused || pollingPaused ? 'status-dot--paused' : ''}`} />
+          {paused ? 'Worker 已暂停' : pollingPaused ? '自动刷新已暂停' : '实时刷新中'}
         </span>
         <select
           value={status}

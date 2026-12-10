@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { api, imageUrl, shortTime, type Metadata, type Page, type TaskItem } from '../api';
 import type { Tab } from '../nav';
+import { shouldSkipPoll, usePollingPaused } from '../polling';
 import { Badge, Button, Empty, SectionTitle, Spinner, type Tone } from '../components/ui';
 
 interface SystemInfo {
@@ -80,6 +81,7 @@ export default function OverviewPage({
   const [scraping, setScraping] = useState(false);
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
   const [loadError, setLoadError] = useState('');
+  const pollingPaused = usePollingPaused();
 
   const load = useCallback(async () => {
     const results = await Promise.allSettled([
@@ -122,9 +124,9 @@ export default function OverviewPage({
 
   useEffect(() => {
     const initial = setTimeout(() => void load(), 0);
-    // 页面不可见时不轮询：切到后台仍每 10 秒打一轮接口毫无收益。
+    // 页面不可见或用户正在选中文本时不轮询：既省请求，也不会清掉复制选区。
     const timer = setInterval(() => {
-      if (!document.hidden) void load();
+      if (!shouldSkipPoll()) void load();
     }, 10000);
     return () => {
       clearTimeout(initial);
@@ -307,7 +309,11 @@ export default function OverviewPage({
             </Button>
           </div>
           <p className="hero-meta">
-            {syncedAt ? `数据同步于 ${syncedAt.toLocaleTimeString('zh-CN')}` : '正在同步…'}
+            {pollingPaused
+              ? '自动刷新已暂停，点击顶栏「恢复刷新」继续'
+              : syncedAt
+                ? `数据同步于 ${syncedAt.toLocaleTimeString('zh-CN')}`
+                : '正在同步…'}
           </p>
         </div>
       </section>

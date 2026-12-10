@@ -13,6 +13,7 @@ import {
 } from '../components/ui';
 import { useConfirm } from '../confirm';
 import { useUrlParams } from '../urlState';
+import { setPollingPaused, shouldSkipPoll, usePollingPaused } from '../polling';
 
 interface AppLog {
   id: number;
@@ -49,7 +50,7 @@ export default function LogsPage({ notify }: { notify: (text: string) => void })
   const [items, setItems] = useState<AppLog[]>([]);
   const [total, setTotal] = useState(0);
   const [refresh, setRefresh] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const paused = usePollingPaused();
   const confirm = useConfirm();
   const limit = 100;
   const [loading, setLoading] = useState(true);
@@ -76,8 +77,9 @@ export default function LogsPage({ notify }: { notify: (text: string) => void })
     };
     load();
     if (paused) return;
+    // 页面不可见、翻页后或用户正在选中文本时跳过，避免打断复制。
     const timer = setInterval(() => {
-      if (!document.hidden && offset === 0) load();
+      if (offset === 0 && !shouldSkipPoll()) load();
     }, 3000);
     return () => {
       cancelled = true;
@@ -128,7 +130,7 @@ export default function LogsPage({ notify }: { notify: (text: string) => void })
           <option value="info">信息</option>
         </select>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <Button size="sm" onClick={() => setPaused(!paused)}>
+          <Button size="sm" onClick={() => setPollingPaused(!paused)}>
             {paused ? '继续刷新' : '暂停刷新'}
           </Button>
           <Button size="sm" onClick={() => setRefresh((v) => v + 1)}>

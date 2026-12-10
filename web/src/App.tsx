@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, KeyRound, ListPlus, Menu, X } from 'lucide-react';
+import { Check, KeyRound, ListPlus, Menu, Pause, Play, X } from 'lucide-react';
 import { ApiError, api } from './api';
 import { BatchImportModal } from './components/BatchImport';
 import { ThemePicker } from './components/ThemePicker';
 import { Button, Spinner } from './components/ui';
 import { navGroups, navItems, settingsItem, type Tab } from './nav';
+import { setPollingPaused, shouldSkipPoll, usePollingPaused } from './polling';
 import ActorsPage from './pages/ActorsPage';
 import CategoriesPage from './pages/CategoriesPage';
 import FeedsPage from './pages/FeedsPage';
@@ -63,6 +64,7 @@ export default function App() {
   const [quick, setQuick] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [themeMode, setThemeMode] = useThemeMode();
+  const pollingPaused = usePollingPaused();
 
   const notify = useCallback((text: string) => {
     setToast({ text, id: Date.now() });
@@ -113,7 +115,11 @@ export default function App() {
         .catch(() => undefined);
     };
     load();
-    const timer = setInterval(load, 5000);
+    const timer = setInterval(() => {
+      // 页面不可见或用户正在选中文本时跳过，避免打断复制。
+      if (shouldSkipPoll()) return;
+      load();
+    }, 5000);
     return () => clearInterval(timer);
   }, [ready, needsLogin]);
 
@@ -283,6 +289,15 @@ export default function App() {
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            <Button
+              variant={pollingPaused ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={() => setPollingPaused(!pollingPaused)}
+              title={pollingPaused ? '恢复自动刷新' : '暂停自动刷新，页面不再自动拉取'}
+            >
+              {pollingPaused ? <Play size={13} /> : <Pause size={13} />}
+              <span className="hidden sm:inline">{pollingPaused ? '恢复刷新' : '暂停刷新'}</span>
+            </Button>
             <div className="status-pill hidden md:flex">
               <span className="status-dot" />
               本地运行
