@@ -131,6 +131,12 @@ export function SearchField({
 }
 
 function useOverlay(onClose: () => void, panelRef: React.RefObject<HTMLDivElement | null>) {
+  // onClose 每次渲染都是新函数（父组件内联箭头函数很常见），不能作为 effect 依赖：
+  // 否则弹窗内每敲一个字都会重跑 effect，焦点被退回面板甚至恢复给打开前的元素。
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   useEffect(() => {
     // 打开时记住来源焦点并把焦点移入面板；关闭后恢复，键盘用户不会迷路。
     const previouslyFocused = document.activeElement as HTMLElement | null;
@@ -138,7 +144,7 @@ function useOverlay(onClose: () => void, panelRef: React.RefObject<HTMLDivElemen
     panel?.focus();
     const handler = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        onCloseRef.current();
         return;
       }
       // 模态焦点陷阱：Tab 循环限制在面板内部（WCAG 2.4.3 / 2.1.2）。
@@ -169,7 +175,7 @@ function useOverlay(onClose: () => void, panelRef: React.RefObject<HTMLDivElemen
       window.removeEventListener('keydown', handler);
       previouslyFocused?.focus?.();
     };
-  }, [onClose, panelRef]);
+  }, [panelRef]);
 }
 
 export function Overlay({
