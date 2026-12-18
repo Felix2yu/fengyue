@@ -10,6 +10,10 @@ on:
     types: [published]
   repository_dispatch:
     types: [base-image-updated]
+  # 公共基镜更新的即时分发可能因 token/网络/仓库配置漏达，每周一 03:00 定时重建兜底，
+  # 与 docker/base-repos.txt 内其余应用仓的 schedule 约定一致。
+  schedule:
+    - cron: '0 3 * * 1'
   workflow_dispatch:
 
 permissions:

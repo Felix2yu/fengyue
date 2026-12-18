@@ -1,5 +1,7 @@
 # 构建产物
 /bin/
+# 裸 `go build ./cmd/fengyue` 会在仓库根落下同名 Mach-O 二进制（规范产物走 bin/fengyue），锚定忽略
+/fengyue
 /internal/web/dist/*
 # 只留一个 .gitkeep：让没跑过 scripts/build.sh 的机器上 //go:embed all:dist 也能编译
 !/internal/web/dist/.gitkeep
