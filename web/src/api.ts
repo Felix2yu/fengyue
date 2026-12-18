@@ -1,3 +1,5 @@
+import { ApiError as TransportApiError, createHttpClient } from './http-client';
+
 export interface Metadata {
   id: number;
   number: string;
@@ -219,24 +221,34 @@ export class ApiError extends Error {
   }
 }
 
+// 传输层（30s 超时、调用方 AbortSignal 合并、断网/超时归一、统一读 body）来自
+// web-presets 逐字节同步的 ./http-client.ts；这里只适配风月自有的 FastAPI 风格
+// 错误 envelope（{"detail": "..."}），成功响应沿用副本的 content-type 归一。
+const httpClient = createHttpClient({
+  resolveErrorMessage: ({ json, text, status }) => {
+    const detail = (json as { detail?: unknown } | null)?.detail;
+    if (typeof detail === 'string' && detail !== '') return detail;
+    // 非 JSON 错误体沿用旧实现的兜底文案。
+    return text || `请求失败 (${status})`;
+  },
+});
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
+  // 与旧实现一致：仅在有请求体且未显式指定 Content-Type 时补 JSON 头。
   if (init?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const response = await fetch(path, { ...init, headers, credentials: 'same-origin' });
-  if (!response.ok) {
-    let detail = `请求失败 (${response.status})`;
-    try {
-      const body = (await response.json()) as { detail?: string };
-      if (body.detail) detail = body.detail;
-    } catch {
-      // 非 JSON 响应保留默认错误
+  try {
+    return await httpClient.request<T>(path, { ...init, headers });
+  } catch (err) {
+    // 副本的统一 ApiError（status/code/message/body）转回风月页面既有的本地
+    // ApiError（status + message）：App 登录门与 MetadataPage 404 分支继续用 instanceof。
+    if (err instanceof TransportApiError) {
+      throw new ApiError(err.status, err.message);
     }
-    throw new ApiError(response.status, detail);
+    throw err;
   }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
 }
 
 export function query(params: Record<string, string | number | boolean | undefined>): string {

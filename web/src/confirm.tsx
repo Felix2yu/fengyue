@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Button, Overlay, Spinner } from './components/ui';
 
 export interface ConfirmOptions {
@@ -19,6 +19,8 @@ export function useConfirm() {
   const [options, setOptions] = useState<ConfirmOptions | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // 危险确认打开时焦点落在「取消」而不是破坏性主按钮（批次 3/4 统一契约）。
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
   const ask = useCallback((next: ConfirmOptions) => {
     setError('');
@@ -30,7 +32,7 @@ export function useConfirm() {
   }, [busy]);
 
   const element = options ? (
-    <Overlay onClose={close} ariaLabel={options.title}>
+    <Overlay onClose={close} ariaLabel={options.title} initialFocusRef={cancelRef}>
       <div className="px-5 pt-4 pb-2">
         <h2 className="text-[14px] font-semibold text-ink">{options.title}</h2>
         {options.description && (
@@ -44,7 +46,7 @@ export function useConfirm() {
         )}
       </div>
       <div className="flex justify-end gap-2 border-t border-line bg-canvas/40 px-5 py-3">
-        <Button onClick={close} disabled={busy}>
+        <Button ref={cancelRef} onClick={close} disabled={busy}>
           取消
         </Button>
         <Button

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode, type Ref } from 'react';
 import { Loader2, Search, X } from 'lucide-react';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle';
@@ -12,6 +12,7 @@ export function Button({
   title,
   type = 'button',
   className = '',
+  ref,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -21,9 +22,11 @@ export function Button({
   title?: string;
   type?: 'button' | 'submit';
   className?: string;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   return (
     <button
+      ref={ref}
       type={type}
       title={title}
       disabled={disabled}
@@ -130,18 +133,31 @@ export function SearchField({
   );
 }
 
-function useOverlay(onClose: () => void, panelRef: React.RefObject<HTMLDivElement | null>) {
+function useOverlay(
+  onClose: () => void,
+  panelRef: React.RefObject<HTMLDivElement | null>,
+  initialFocusRef?: React.RefObject<HTMLElement | null> | null,
+) {
   // onClose 每次渲染都是新函数（父组件内联箭头函数很常见），不能作为 effect 依赖：
   // 否则弹窗内每敲一个字都会重跑 effect，焦点被退回面板甚至恢复给打开前的元素。
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
+  // 模态打开期间锁住背景滚动；嵌套 Overlay（如抽屉里再开确认框）关闭时各自恢复进入前的值。
   useEffect(() => {
-    // 打开时记住来源焦点并把焦点移入面板；关闭后恢复，键盘用户不会迷路。
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+  useEffect(() => {
+    // 打开时记住来源焦点并把焦点移入面板（或调用方指定的初始控件，如危险确认的「取消」）；
+    // 关闭后恢复，键盘用户不会迷路。
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
-    panel?.focus();
+    (initialFocusRef?.current ?? panel)?.focus();
     const handler = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onCloseRef.current();
@@ -175,7 +191,7 @@ function useOverlay(onClose: () => void, panelRef: React.RefObject<HTMLDivElemen
       window.removeEventListener('keydown', handler);
       previouslyFocused?.focus?.();
     };
-  }, [panelRef]);
+  }, [panelRef, initialFocusRef]);
 }
 
 export function Overlay({
@@ -185,6 +201,7 @@ export function Overlay({
   wide,
   centered,
   ariaLabel,
+  initialFocusRef,
 }: {
   children: ReactNode;
   onClose: () => void;
@@ -193,9 +210,11 @@ export function Overlay({
   centered?: boolean;
   /** 对话框的可访问名称，Modal/Drawer 会传入标题。 */
   ariaLabel?: string;
+  /** 打开时优先聚焦的控件（危险确认传「取消」按钮，避免回车键直接落到破坏性操作）。 */
+  initialFocusRef?: React.RefObject<HTMLElement | null> | null;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
-  useOverlay(onClose, panelRef);
+  useOverlay(onClose, panelRef, initialFocusRef);
   return (
     <div className="overlay" role="presentation">
       <div className="overlay__backdrop" onClick={onClose} aria-hidden />

@@ -244,6 +244,8 @@ export function CNKeywords({ notify }: { notify: (text: string) => void }) {
           <Plus size={12} /> 添加
         </Button>
       </div>
+      {/* 本组件自己的确认状态层必须就地挂载，否则 remove() 的 confirm.ask 没有任何渲染出口。 */}
+      {confirm.element}
     </section>
   );
 }
