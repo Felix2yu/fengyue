@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Felix2yu/fengyue/internal/apperr"
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
@@ -58,7 +59,7 @@ func (s *Store) GetCNKeyword(ctx context.Context, id int64) (*model.CNKeyword, e
 func (s *Store) SaveCNKeyword(ctx context.Context, k *model.CNKeyword) (int64, error) {
 	k.Keyword = strings.TrimSpace(k.Keyword)
 	if k.Keyword == "" {
-		return 0, fmt.Errorf("关键词不能为空")
+		return 0, apperr.Errorf("关键词不能为空")
 	}
 	k.Synonyms = normalizeSynonyms(k.Synonyms, k.Keyword)
 	k.Kind = model.NormalizeKeywordKind(k.Kind)
@@ -73,7 +74,7 @@ func (s *Store) SaveCNKeyword(ctx context.Context, k *model.CNKeyword) (int64, e
 		return k.ID, nil
 	}
 	if err := s.DB.QueryRowContext(ctx, `SELECT id FROM cn_keywords WHERE keyword=? COLLATE NOCASE`, k.Keyword).Scan(&k.ID); err == nil {
-		return 0, fmt.Errorf("关键词「%s」已存在", k.Keyword)
+		return 0, apperr.Errorf("关键词「%s」已存在", k.Keyword)
 	} else if err != sql.ErrNoRows {
 		return 0, err
 	}

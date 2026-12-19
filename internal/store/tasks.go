@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Felix2yu/fengyue/internal/apperr"
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
@@ -210,11 +211,11 @@ func (s *Store) RetryTask(ctx context.Context, id int64) (int64, error) {
 	}
 	if t == nil {
 		// 不存在必须报错：返回 (0, nil) 会让调用方把「没做任何事」记成成功。
-		return 0, fmt.Errorf("任务不存在: %d", id)
+		return 0, apperr.Errorf("任务不存在: %d", id)
 	}
 	// 不完整任务通常只是缺字段，重试可能补全，因此与失败任务一并允许重试。
 	if t.Status != "failed" && t.Status != "partial" {
-		return 0, fmt.Errorf("只有失败或不完整的任务可以重试")
+		return 0, apperr.Errorf("只有失败或不完整的任务可以重试")
 	}
 	return s.EnqueueTask(ctx, t.Type, t.Payload, t.Priority, t.ParentID, "pending")
 }

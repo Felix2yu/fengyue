@@ -47,7 +47,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		SubtitleExts   model.StringList `json:"subtitle_extensions"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if req.Name == "" || req.RootPath == "" {
@@ -64,7 +64,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	if req.TargetRoot != "" {
 		abs, err := filepath.Abs(req.TargetRoot)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeRequestError(w, err)
 			return
 		}
 		if !s.pathAllowed(abs) {
@@ -120,7 +120,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.store.CreateLibrary(r.Context(), &lib)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, friendlyLibraryError(err))
+		writeLibraryError(w, err)
 		return
 	}
 	lib.ID = id
@@ -150,18 +150,19 @@ func (s *Server) libraryWarnings(rootPath string) []string {
 	return warnings
 }
 
-// friendlyLibraryError 把 SQLite 的原始约束错误翻成可读提示。
-func friendlyLibraryError(err error) string {
+// writeLibraryError 把唯一约束冲突翻成可读提示；其它错误交给通用错误出口。
+func writeLibraryError(w http.ResponseWriter, err error) {
 	if strings.Contains(err.Error(), "UNIQUE") {
-		return "该扫描根目录已登记为其他媒体库，一个目录只能建一个库"
+		writeError(w, http.StatusBadRequest, "该扫描根目录已登记为其他媒体库，一个目录只能建一个库")
+		return
 	}
-	return err.Error()
+	writeRequestError(w, err)
 }
 
 func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	lib, err := s.store.GetLibrary(r.Context(), id)
@@ -170,7 +171,7 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := decodeJSON(r, lib); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	lib.ID = id
@@ -184,7 +185,7 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 	if lib.TargetRoot != "" {
 		abs, err := filepath.Abs(lib.TargetRoot)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeRequestError(w, err)
 			return
 		}
 		if !s.pathAllowed(abs) {
@@ -198,7 +199,7 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.UpdateLibrary(r.Context(), lib); err != nil {
-		writeError(w, http.StatusBadRequest, friendlyLibraryError(err))
+		writeLibraryError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, libraryResponse{Library: *lib, Warnings: s.libraryWarnings(lib.RootPath)})
@@ -207,7 +208,7 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	// 删库会级联删掉该库的全部文件索引，磁盘文件与条目本身保留；
@@ -233,7 +234,7 @@ func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if err := s.store.MarkLibraryActivity(r.Context(), id); err != nil {
@@ -241,7 +242,7 @@ func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	taskID, err := s.enqueue(r.Context(), "scan_library", map[string]any{"library_id": id}, 5)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})
@@ -250,7 +251,7 @@ func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLibraryActivity(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if _, err := s.store.GetLibrary(r.Context(), id); err != nil {
@@ -269,7 +270,7 @@ func (s *Server) handleLibraryActivity(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleOrganizeLibrary(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	lib, err := s.store.GetLibrary(r.Context(), id)
@@ -330,7 +331,7 @@ func (s *Server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
 		IDs []int64 `json:"ids"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if batchTooLarge(w, len(req.IDs)) {
@@ -352,7 +353,7 @@ func (s *Server) handleScrape(w http.ResponseWriter, r *http.Request) {
 		MediaFileID int64  `json:"media_file_id"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if req.Number == "" && req.MediaFileID == 0 {
@@ -378,7 +379,7 @@ func (s *Server) handleScrape(w http.ResponseWriter, r *http.Request) {
 	}
 	taskID, err := s.enqueue(r.Context(), "scrape", payload, 5)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})
@@ -388,7 +389,7 @@ func (s *Server) handleScrape(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDetachMedia(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	f, err := s.store.GetMediaFile(r.Context(), id)
@@ -414,7 +415,7 @@ func (s *Server) handleOrganize(w http.ResponseWriter, r *http.Request) {
 	s.markMediaActivity(r.Context(), req.MediaFileID)
 	taskID, err := s.enqueue(r.Context(), "organize", map[string]any{"media_file_id": req.MediaFileID}, 5)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})
@@ -433,7 +434,7 @@ func (s *Server) markMediaActivity(ctx context.Context, mediaFileID int64) {
 func (s *Server) handleCleanup(w http.ResponseWriter, r *http.Request) {
 	taskID, err := s.enqueue(r.Context(), "cleanup", map[string]any{}, 0)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})

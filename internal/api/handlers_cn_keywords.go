@@ -24,7 +24,7 @@ func (s *Server) handleCreateCNKeyword(w http.ResponseWriter, r *http.Request) {
 		Enabled  *bool            `json:"enabled"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if strings.TrimSpace(req.Keyword) == "" {
@@ -41,7 +41,7 @@ func (s *Server) handleCreateCNKeyword(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.store.SaveCNKeyword(r.Context(), keyword)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	keyword.ID = id
@@ -51,7 +51,7 @@ func (s *Server) handleCreateCNKeyword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateCNKeyword(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	keyword, err := s.store.GetCNKeyword(r.Context(), id)
@@ -64,12 +64,12 @@ func (s *Server) handleUpdateCNKeyword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := decodeJSON(r, keyword); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	keyword.ID = id
 	if _, err := s.store.SaveCNKeyword(r.Context(), keyword); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, keyword)
@@ -78,7 +78,7 @@ func (s *Server) handleUpdateCNKeyword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteCNKeyword(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if err := s.store.DeleteCNKeyword(r.Context(), id); err != nil {

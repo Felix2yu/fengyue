@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/apperr"
 	"github.com/Felix2yu/fengyue/internal/config"
 	"github.com/Felix2yu/fengyue/internal/resource"
 	"github.com/Felix2yu/fengyue/internal/store"
@@ -360,10 +361,31 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"detail": message})
 }
 
+// writeRequestError：校验类错误回 400 中文文案；其余错误写入日志并回通用 500，
+// 避免把 SQLite / 文件系统等内部信息透给前端。
+func writeRequestError(w http.ResponseWriter, err error) {
+	if apperr.IsValidation(err) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	log.Printf("请求处理失败: %v", err)
+	writeError(w, http.StatusInternalServerError, "服务器内部错误，请查看应用日志")
+}
+
+// errorReason 把错误转成可放进逐条回执的原因文案：校验错误保留中文原文，
+// 其余错误记日志后只给通用提示。
+func errorReason(err error) string {
+	if apperr.IsValidation(err) {
+		return err.Error()
+	}
+	log.Printf("处理失败: %v", err)
+	return "服务器内部错误"
+}
+
 func decodeJSON(r *http.Request, v any) error {
 	dec := json.NewDecoder(io.LimitReader(r.Body, 8<<20))
 	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("请求体不是合法 JSON: %w", err)
+		return apperr.New("请求体不是合法 JSON")
 	}
 	return nil
 }
@@ -372,7 +394,7 @@ func pathID(r *http.Request, name string) (int64, error) {
 	raw := r.PathValue(name)
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 {
-		return 0, fmt.Errorf("非法的 %s: %s", name, raw)
+		return 0, apperr.Errorf("非法的 %s: %s", name, raw)
 	}
 	return id, nil
 }

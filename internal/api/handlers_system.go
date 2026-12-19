@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Felix2yu/fengyue/internal/apperr"
 	"github.com/Felix2yu/fengyue/internal/config"
 	"github.com/Felix2yu/fengyue/internal/model"
 )
@@ -115,7 +115,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Token string `json:"token"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if s.token != "" && req.Token != s.token {
@@ -155,12 +155,12 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePatchConfig(w http.ResponseWriter, r *http.Request) {
 	var patch map[string]any
 	if err := decodeJSON(r, &patch); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	cfg, err := s.store.PatchSettings(r.Context(), patch)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	// 收藏是键固定的系统标签：改名只换展示名，已有收藏关联保持不变。
@@ -208,7 +208,7 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	abs, err := filepath.Abs(raw)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if !s.pathAllowed(abs) {
@@ -314,7 +314,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) enqueue(ctx context.Context, taskType string, payload any, priority int) (int64, error) {
 	if _, ok := allowedTaskTypes[taskType]; !ok {
-		return 0, fmt.Errorf("未知任务类型: %s", taskType)
+		return 0, apperr.Errorf("未知任务类型: %s", taskType)
 	}
 	return s.engine.Enqueue(ctx, taskType, payload, priority, model.NoID())
 }

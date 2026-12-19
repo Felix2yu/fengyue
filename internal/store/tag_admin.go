@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Felix2yu/fengyue/internal/apperr"
 	"github.com/Felix2yu/fengyue/internal/model"
 	tagnorm "github.com/Felix2yu/fengyue/internal/tags"
 )
@@ -105,7 +106,7 @@ func (s *Store) GetTag(ctx context.Context, id int64) (*model.Tag, error) {
 func (s *Store) CreateTag(ctx context.Context, t *model.Tag, aliases []string) (int64, error) {
 	label := tagnorm.Display(t.LabelZH)
 	if label == "" {
-		return 0, fmt.Errorf("中文名不能为空")
+		return 0, apperr.Errorf("中文名不能为空")
 	}
 	scope := normalizeTagScope(t.Scope)
 	status := t.Status
@@ -113,7 +114,7 @@ func (s *Store) CreateTag(ctx context.Context, t *model.Tag, aliases []string) (
 		status = model.TagStatusActive
 	}
 	if !validTagStatus(status) {
-		return 0, fmt.Errorf("未知的标签状态: %s", status)
+		return 0, apperr.Errorf("未知的标签状态: %s", status)
 	}
 	labelEN := tagnorm.Display(t.LabelEN)
 	names := append([]string{}, aliases...)
@@ -144,7 +145,7 @@ func (s *Store) CreateTag(ctx context.Context, t *model.Tag, aliases []string) (
 func (s *Store) UpdateTag(ctx context.Context, t *model.Tag) error {
 	label := tagnorm.Display(t.LabelZH)
 	if label == "" {
-		return fmt.Errorf("中文名不能为空")
+		return apperr.Errorf("中文名不能为空")
 	}
 	scope := normalizeTagScope(t.Scope)
 	status := t.Status
@@ -152,7 +153,7 @@ func (s *Store) UpdateTag(ctx context.Context, t *model.Tag) error {
 		status = model.TagStatusActive
 	}
 	if !validTagStatus(status) {
-		return fmt.Errorf("未知的标签状态: %s", status)
+		return apperr.Errorf("未知的标签状态: %s", status)
 	}
 	labelEN := tagnorm.Display(t.LabelEN)
 	key := scope + ":" + tagnorm.Normalize(label)
@@ -164,13 +165,13 @@ func (s *Store) UpdateTag(ctx context.Context, t *model.Tag) error {
 	var oldLabel string
 	if err := tx.QueryRowContext(ctx, `SELECT label_zh FROM tags WHERE id=?`, t.ID).Scan(&oldLabel); err != nil {
 		if err == sql.ErrNoRows {
-			return fmt.Errorf("标签不存在")
+			return apperr.Errorf("标签不存在")
 		}
 		return err
 	}
 	var other int64
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM tags WHERE key=? AND id<>?`, key, t.ID).Scan(&other); err == nil {
-		return fmt.Errorf("标签「%s」已存在，请改用合并", label)
+		return apperr.Errorf("标签「%s」已存在，请改用合并", label)
 	} else if err != sql.ErrNoRows {
 		return err
 	}
@@ -198,7 +199,7 @@ func (s *Store) UpdateTag(ctx context.Context, t *model.Tag) error {
 // 不做重定向表：关联合并之后源标签已经不存在，解析会直接落到目标标签上。
 func (s *Store) MergeTags(ctx context.Context, sourceID, targetID int64) error {
 	if sourceID == targetID {
-		return fmt.Errorf("不能把标签合并到自己")
+		return apperr.Errorf("不能把标签合并到自己")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -209,13 +210,13 @@ func (s *Store) MergeTags(ctx context.Context, sourceID, targetID int64) error {
 	if err := tx.QueryRowContext(ctx, `SELECT label_zh FROM tags WHERE id=?`, sourceID).
 		Scan(&sourceLabel); err != nil {
 		if err == sql.ErrNoRows {
-			return fmt.Errorf("源标签不存在")
+			return apperr.Errorf("源标签不存在")
 		}
 		return err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT scope FROM tags WHERE id=?`, targetID).Scan(&targetScope); err != nil {
 		if err == sql.ErrNoRows {
-			return fmt.Errorf("目标标签不存在")
+			return apperr.Errorf("目标标签不存在")
 		}
 		return err
 	}
@@ -247,7 +248,7 @@ func (s *Store) MergeTags(ctx context.Context, sourceID, targetID int64) error {
 func (s *Store) AttachTagAlias(ctx context.Context, id int64, alias string) error {
 	raw := tagnorm.Display(alias)
 	if raw == "" {
-		return fmt.Errorf("别名不能为空")
+		return apperr.Errorf("别名不能为空")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -257,7 +258,7 @@ func (s *Store) AttachTagAlias(ctx context.Context, id int64, alias string) erro
 	var scope string
 	if err := tx.QueryRowContext(ctx, `SELECT scope FROM tags WHERE id=?`, id).Scan(&scope); err != nil {
 		if err == sql.ErrNoRows {
-			return fmt.Errorf("标签不存在")
+			return apperr.Errorf("标签不存在")
 		}
 		return err
 	}
@@ -271,7 +272,7 @@ func (s *Store) AttachTagAlias(ctx context.Context, id int64, alias string) erro
 func (s *Store) DetachTagAlias(ctx context.Context, id int64, alias string) error {
 	normalized := tagnorm.Normalize(alias)
 	if normalized == "" {
-		return fmt.Errorf("别名不能为空")
+		return apperr.Errorf("别名不能为空")
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM tag_aliases WHERE tag_id=? AND norm_alias=?`, id, normalized); err != nil {
 		return fmt.Errorf("删除别名失败: %w", err)
@@ -284,7 +285,7 @@ func (s *Store) DetachTagAlias(ctx context.Context, id int64, alias string) erro
 func (s *Store) SplitTag(ctx context.Context, sourceID int64, t *model.Tag, aliases []string, metadataIDs []int64) (int64, error) {
 	label := tagnorm.Display(t.LabelZH)
 	if label == "" {
-		return 0, fmt.Errorf("中文名不能为空")
+		return 0, apperr.Errorf("中文名不能为空")
 	}
 	labelEN := tagnorm.Display(t.LabelEN)
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -295,7 +296,7 @@ func (s *Store) SplitTag(ctx context.Context, sourceID int64, t *model.Tag, alia
 	var sourceScope string
 	if err := tx.QueryRowContext(ctx, `SELECT scope FROM tags WHERE id=?`, sourceID).Scan(&sourceScope); err != nil {
 		if err == sql.ErrNoRows {
-			return 0, fmt.Errorf("源标签不存在")
+			return 0, apperr.Errorf("源标签不存在")
 		}
 		return 0, err
 	}
@@ -359,7 +360,7 @@ func insertTag(ctx context.Context, tx *sql.Tx, scope, labelZH, labelEN, status 
 	var existing int64
 	err := tx.QueryRowContext(ctx, `SELECT id FROM tags WHERE key=?`, key).Scan(&existing)
 	if err == nil {
-		return 0, fmt.Errorf("标签「%s」已存在", labelZH)
+		return 0, apperr.Errorf("标签「%s」已存在", labelZH)
 	}
 	if err != sql.ErrNoRows {
 		return 0, err
@@ -387,7 +388,7 @@ func bindAliases(ctx context.Context, tx *sql.Tx, tagID int64, scope string, ali
 		switch {
 		case err == nil:
 			if owner != tagID && strict {
-				return fmt.Errorf("别名「%s」已被其他标签占用", display)
+				return apperr.Errorf("别名「%s」已被其他标签占用", display)
 			}
 			continue
 		case err != sql.ErrNoRows:

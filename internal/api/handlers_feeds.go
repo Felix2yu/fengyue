@@ -26,7 +26,7 @@ func (s *Server) handleCreateFeed(w http.ResponseWriter, r *http.Request) {
 		Enabled     *bool  `json:"enabled"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if req.Name == "" || req.URL == "" {
@@ -46,7 +46,7 @@ func (s *Server) handleCreateFeed(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.store.CreateFeed(r.Context(), f)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	f.ID = id
@@ -56,7 +56,7 @@ func (s *Server) handleCreateFeed(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateFeed(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	f, err := s.store.GetFeed(r.Context(), id)
@@ -65,12 +65,12 @@ func (s *Server) handleUpdateFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := decodeJSON(r, f); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	f.ID = id
 	if err := s.store.UpdateFeed(r.Context(), f); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, f)
@@ -79,7 +79,7 @@ func (s *Server) handleUpdateFeed(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteFeed(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if err := s.store.DeleteFeed(r.Context(), id); err != nil {
@@ -92,12 +92,12 @@ func (s *Server) handleDeleteFeed(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleFetchFeed(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	taskID, err := s.enqueue(r.Context(), "feed_fetch", map[string]any{"feed_id": id}, 5)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})
@@ -106,7 +106,7 @@ func (s *Server) handleFetchFeed(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleFeedItems(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	items, err := s.store.ListFeedItems(r.Context(), id, intQuery(r, "limit"))
@@ -135,7 +135,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		Enabled  *bool         `json:"enabled"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if req.Name == "" || req.Cron == "" || req.TaskType == "" {
@@ -148,7 +148,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	next, err := scheduler.NextRun(req.Cron)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "cron 表达式不合法，请检查格式（如 0 3 * * *）")
 		return
 	}
 	enabled := true
@@ -164,7 +164,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.store.CreateSchedule(r.Context(), sc)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	sc.ID = id
@@ -174,7 +174,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	sc, err := s.store.GetSchedule(r.Context(), id)
@@ -184,7 +184,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	oldCron := sc.Cron
 	if err := decodeJSON(r, sc); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	sc.ID = id
@@ -196,7 +196,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	if sc.Cron != oldCron {
 		next, err := scheduler.NextRun(sc.Cron)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeError(w, http.StatusBadRequest, "cron 表达式不合法，请检查格式（如 0 3 * * *）")
 			return
 		}
 		sc.NextRun = next
@@ -205,7 +205,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		sc.Payload = model.JSONMap{}
 	}
 	if err := s.store.UpdateSchedule(r.Context(), sc); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, sc)
@@ -214,7 +214,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if err := s.store.DeleteSchedule(r.Context(), id); err != nil {
@@ -227,7 +227,7 @@ func (s *Server) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTriggerSchedule(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	sc, err := s.store.GetSchedule(r.Context(), id)
@@ -237,7 +237,7 @@ func (s *Server) handleTriggerSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	taskID, err := s.enqueue(r.Context(), sc.TaskType, sc.Payload, 5)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})

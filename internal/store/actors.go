@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Felix2yu/fengyue/internal/apperr"
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
@@ -327,15 +328,15 @@ func (s *Store) PatchActor(ctx context.Context, a *model.Actor, fields map[strin
 // 来源主名会并入目标别名，之后刮削遇到该名字会命中目标演员。
 func (s *Store) MergeActor(ctx context.Context, targetID, sourceID int64) error {
 	if targetID == sourceID {
-		return fmt.Errorf("目标与来源不能是同一演员")
+		return apperr.Errorf("目标与来源不能是同一演员")
 	}
 	target, err := s.GetActor(ctx, targetID)
 	if err != nil || target == nil {
-		return fmt.Errorf("目标演员不存在")
+		return apperr.Errorf("目标演员不存在")
 	}
 	source, err := s.GetActor(ctx, sourceID)
 	if err != nil || source == nil {
-		return fmt.Errorf("来源演员不存在")
+		return apperr.Errorf("来源演员不存在")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -418,7 +419,7 @@ func (s *Store) ListActorNames(ctx context.Context) ([]string, error) {
 func (s *Store) SetActorAlias(ctx context.Context, actorID int64, alias string, attach bool) error {
 	a, err := s.GetActor(ctx, actorID)
 	if err != nil || a == nil {
-		return fmt.Errorf("演员不存在")
+		return apperr.Errorf("演员不存在")
 	}
 	alias = strings.TrimSpace(alias)
 	if alias == "" || strings.EqualFold(alias, a.Name) {
@@ -457,7 +458,7 @@ func (s *Store) SetActorTag(ctx context.Context, actorID int64, tagName string, 
 		return err
 	}
 	if tagID == 0 {
-		return fmt.Errorf("标签不能为空")
+		return apperr.Errorf("标签不能为空")
 	}
 	if attach {
 		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO actor_tags(actor_id,tag_id) VALUES(?,?)`, actorID, tagID)

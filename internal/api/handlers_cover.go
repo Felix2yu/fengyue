@@ -18,7 +18,7 @@ import (
 func (s *Server) handleMetadataCover(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	m, err := s.store.GetMetadata(r.Context(), id)
@@ -169,7 +169,7 @@ func imageContentType(path string) string {
 func (s *Server) handleRefreshCover(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	m, err := s.store.GetMetadata(r.Context(), id)

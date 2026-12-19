@@ -27,7 +27,7 @@ func (s *Server) handleListActors(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetActor(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	a, err := s.store.GetActor(r.Context(), id)
@@ -51,7 +51,7 @@ func (s *Server) handleCreateActor(w http.ResponseWriter, r *http.Request) {
 		Bio       string   `json:"bio"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if req.Name == "" {
@@ -72,7 +72,7 @@ func (s *Server) handleCreateActor(w http.ResponseWriter, r *http.Request) {
 		Raw: model.RawMap{}, FieldSources: model.StringMap{}, LockedFields: model.StringList{},
 	}
 	if err := s.store.UpsertActor(r.Context(), a, nil, nil); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, a)
@@ -81,7 +81,7 @@ func (s *Server) handleCreateActor(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePatchActor(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	a, err := s.store.GetActor(r.Context(), id)
@@ -91,11 +91,11 @@ func (s *Server) handlePatchActor(w http.ResponseWriter, r *http.Request) {
 	}
 	var fields map[string]any
 	if err := decodeJSON(r, &fields); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if err := s.store.PatchActor(r.Context(), a, fields); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, a)
@@ -104,7 +104,7 @@ func (s *Server) handlePatchActor(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteActor(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if err := s.store.DeleteActor(r.Context(), id); err != nil {
@@ -124,7 +124,7 @@ func (s *Server) handleMergeActors(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.MergeActor(r.Context(), req.TargetID, req.SourceID); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -133,7 +133,7 @@ func (s *Server) handleMergeActors(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleActorTag(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	var req struct {
@@ -158,7 +158,7 @@ func (s *Server) handleActorTag(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleActorAlias(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	var req struct {
@@ -183,7 +183,7 @@ func (s *Server) handleActorAlias(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleScrapeActor(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	a, err := s.store.GetActor(r.Context(), id)
@@ -193,7 +193,7 @@ func (s *Server) handleScrapeActor(w http.ResponseWriter, r *http.Request) {
 	}
 	taskID, err := s.enqueue(r.Context(), "actor_scrape", map[string]any{"actor_id": id}, 5)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task_id": taskID})

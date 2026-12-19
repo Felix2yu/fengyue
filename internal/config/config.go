@@ -5,6 +5,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Felix2yu/fengyue/internal/apperr"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -200,7 +201,7 @@ func DecodeSettings(b []byte) (Settings, error) {
 	s := DefaultSettings()
 	if len(b) > 0 {
 		if err := json.Unmarshal(b, &s); err != nil {
-			return Settings{}, fmt.Errorf("解析热配置失败: %w", err)
+			return Settings{}, apperr.New("设置项格式不正确，请检查后重试")
 		}
 	}
 	s.Normalize()

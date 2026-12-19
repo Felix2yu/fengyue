@@ -31,7 +31,7 @@ func (s *Server) handleMergeStudios(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.MergeStudios(r.Context(), req.TargetID, req.SourceID); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	target, err := s.store.GetStudio(r.Context(), req.TargetID)
@@ -45,7 +45,7 @@ func (s *Server) handleMergeStudios(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStudioAlias(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	var req struct {
@@ -61,7 +61,7 @@ func (s *Server) handleStudioAlias(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.SetStudioAlias(r.Context(), id, req.Alias, req.Action == "attach"); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	studio, err := s.store.GetStudio(r.Context(), id)

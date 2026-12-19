@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Felix2yu/fengyue/internal/apperr"
 	"github.com/Felix2yu/fengyue/internal/model"
 )
 
@@ -107,7 +108,7 @@ func (s *Store) GetStudio(ctx context.Context, id int64) (*model.Studio, error) 
 // 合并不可撤销，前端需要二次确认。
 func (s *Store) MergeStudios(ctx context.Context, targetID, sourceID int64) error {
 	if targetID == sourceID {
-		return fmt.Errorf("目标与来源不能是同一厂牌")
+		return apperr.Errorf("目标与来源不能是同一厂牌")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -121,14 +122,14 @@ func (s *Store) MergeStudios(ctx context.Context, targetID, sourceID int64) erro
 	if err := tx.QueryRowContext(ctx, `SELECT name,aliases FROM studios WHERE id=?`, targetID).
 		Scan(&targetName, &targetAliases); err != nil {
 		if err == sql.ErrNoRows {
-			return fmt.Errorf("目标厂牌不存在")
+			return apperr.Errorf("目标厂牌不存在")
 		}
 		return err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT name,aliases FROM studios WHERE id=?`, sourceID).
 		Scan(&sourceName, &sourceAliases); err != nil {
 		if err == sql.ErrNoRows {
-			return fmt.Errorf("来源厂牌不存在")
+			return apperr.Errorf("来源厂牌不存在")
 		}
 		return err
 	}
@@ -154,11 +155,11 @@ func (s *Store) MergeStudios(ctx context.Context, targetID, sourceID int64) erro
 func (s *Store) SetStudioAlias(ctx context.Context, id int64, alias string, attach bool) error {
 	alias = strings.TrimSpace(alias)
 	if alias == "" {
-		return fmt.Errorf("别名不能为空")
+		return apperr.Errorf("别名不能为空")
 	}
 	st, err := s.GetStudio(ctx, id)
 	if err != nil || st == nil {
-		return fmt.Errorf("厂牌不存在")
+		return apperr.Errorf("厂牌不存在")
 	}
 	names := model.StringList{}
 	for _, existing := range st.Aliases {
@@ -175,7 +176,7 @@ func (s *Store) SetStudioAlias(ctx context.Context, id int64, alias string, atta
 		err := s.DB.QueryRowContext(ctx, `SELECT s.id FROM studios s, json_each(s.aliases) j
 			WHERE trim(j.value)=? COLLATE NOCASE AND s.id<>? LIMIT 1`, alias, id).Scan(&owner)
 		if err == nil {
-			return fmt.Errorf("别名「%s」已被其他厂牌占用", alias)
+			return apperr.Errorf("别名「%s」已被其他厂牌占用", alias)
 		}
 		if err != sql.ErrNoRows {
 			return err

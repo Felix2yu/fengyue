@@ -57,7 +57,7 @@ func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {
 		ContentType string `json:"content_type"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	number := parsing.NormalizeNumber(req.Number)
@@ -118,7 +118,7 @@ func (s *Server) handleCreateMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.store.UpsertMetadata(r.Context(), m)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	m.ID = id
@@ -136,7 +136,7 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 		Region      string   `json:"region"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	lines := append([]string{}, req.Numbers...)
@@ -192,7 +192,7 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 				}, 5); err == nil {
 					queued++
 				} else {
-					invalid = append(invalid, map[string]any{"line": line, "reason": "入队刮削失败: " + err.Error()})
+					invalid = append(invalid, map[string]any{"line": line, "reason": "入队刮削失败: " + errorReason(err)})
 				}
 			}
 			continue
@@ -211,7 +211,7 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 		item := &model.Metadata{Number: number, Region: region, ContentType: contentType}
 		id, err := s.store.UpsertMetadata(r.Context(), item)
 		if err != nil {
-			invalid = append(invalid, map[string]any{"line": line, "reason": err.Error()})
+			invalid = append(invalid, map[string]any{"line": line, "reason": errorReason(err)})
 			continue
 		}
 		created = append(created, map[string]any{"number": number, "id": id})
@@ -221,7 +221,7 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 			}, 5); err == nil {
 				queued++
 			} else {
-				invalid = append(invalid, map[string]any{"line": line, "reason": "入队刮削失败: " + err.Error()})
+				invalid = append(invalid, map[string]any{"line": line, "reason": "入队刮削失败: " + errorReason(err)})
 			}
 		}
 	}
@@ -234,7 +234,7 @@ func (s *Server) handleImportMetadata(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetMetadata(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	m, err := s.store.GetMetadata(r.Context(), id)
@@ -269,7 +269,7 @@ func (s *Server) handleGetMetadata(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePatchMetadata(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	m, err := s.store.GetMetadata(r.Context(), id)
@@ -279,7 +279,7 @@ func (s *Server) handlePatchMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	var fields map[string]any
 	if err := decodeJSON(r, &fields); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	changed := m.ApplyFields(fields, nil, true)
@@ -292,7 +292,7 @@ func (s *Server) handlePatchMetadata(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.store.UpdateMetadata(r.Context(), m); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
@@ -303,7 +303,7 @@ func (s *Server) handlePatchMetadata(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdoptSource(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	var req struct {
@@ -311,7 +311,7 @@ func (s *Server) handleAdoptSource(w http.ResponseWriter, r *http.Request) {
 		Site  string `json:"site"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	allowed := false
@@ -357,7 +357,7 @@ func (s *Server) handleAdoptSource(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteMetadata(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if err := s.store.DeleteMetadata(r.Context(), id); err != nil {
@@ -370,7 +370,7 @@ func (s *Server) handleDeleteMetadata(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMetadataLocks(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	m, err := s.store.GetMetadata(r.Context(), id)
@@ -382,12 +382,12 @@ func (s *Server) handleMetadataLocks(w http.ResponseWriter, r *http.Request) {
 		Fields []string `json:"fields"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	m.SetLocks(req.Fields)
 	if err := s.store.UpdateMetadata(r.Context(), m); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
@@ -399,7 +399,7 @@ func (s *Server) handleBatchScrape(w http.ResponseWriter, r *http.Request) {
 		UseCache *bool   `json:"use_cache"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if batchTooLarge(w, len(req.IDs)) {
@@ -427,7 +427,7 @@ func (s *Server) handleBatchScrape(w http.ResponseWriter, r *http.Request) {
 		}
 		taskID, err := s.enqueue(r.Context(), "rescrape", payload, 5)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeRequestError(w, err)
 			return
 		}
 		taskIDs = append(taskIDs, taskID)
@@ -441,7 +441,7 @@ func (s *Server) handleMetadataBatch(w http.ResponseWriter, r *http.Request) {
 		Action string  `json:"action"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	cfg, err := s.store.GetSettings(r.Context())
@@ -498,7 +498,7 @@ func (s *Server) handleMergeMetadata(w http.ResponseWriter, r *http.Request) {
 		Rescrape bool  `json:"rescrape"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	target, err := s.store.GetMetadata(r.Context(), req.TargetID)
@@ -538,14 +538,14 @@ func (s *Server) handleMergeMetadata(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	var req struct {
 		Body string `json:"body"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	req.Body = strings.TrimSpace(req.Body)
@@ -564,14 +564,14 @@ func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateComment(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	var req struct {
 		Body string `json:"body"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	req.Body = strings.TrimSpace(req.Body)
@@ -589,7 +589,7 @@ func (s *Server) handleUpdateComment(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteComment(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if err := s.store.DeleteComment(r.Context(), id); err != nil {

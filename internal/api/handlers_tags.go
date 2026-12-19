@@ -32,14 +32,14 @@ func (s *Server) handleCreateTag(w http.ResponseWriter, r *http.Request) {
 		Aliases model.StringList `json:"aliases"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	id, err := s.store.CreateTag(r.Context(), &model.Tag{
 		LabelZH: req.LabelZH, LabelEN: req.LabelEN, Scope: req.Scope, Status: req.Status,
 	}, req.Aliases)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	tag, err := s.store.GetTag(r.Context(), id)
@@ -53,7 +53,7 @@ func (s *Server) handleCreateTag(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetTag(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	tag, err := s.store.GetTag(r.Context(), id)
@@ -72,7 +72,7 @@ func (s *Server) handleGetTag(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	tag, err := s.store.GetTag(r.Context(), id)
@@ -91,7 +91,7 @@ func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
 		Status  *string `json:"status"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if req.LabelZH != nil {
@@ -107,7 +107,7 @@ func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
 		tag.Status = *req.Status
 	}
 	if err := s.store.UpdateTag(r.Context(), tag); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	updated, err := s.store.GetTag(r.Context(), id)
@@ -122,14 +122,14 @@ func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMergeTag(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	var req struct {
 		TargetID int64 `json:"target_id"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if req.TargetID <= 0 {
@@ -137,7 +137,7 @@ func (s *Server) handleMergeTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.MergeTags(r.Context(), id, req.TargetID); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	target, err := s.store.GetTag(r.Context(), req.TargetID)
@@ -152,7 +152,7 @@ func (s *Server) handleMergeTag(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSplitTag(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	var req struct {
@@ -163,7 +163,7 @@ func (s *Server) handleSplitTag(w http.ResponseWriter, r *http.Request) {
 		MetadataIDs []int64          `json:"metadata_ids"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if batchTooLarge(w, len(req.MetadataIDs)) {
@@ -173,7 +173,7 @@ func (s *Server) handleSplitTag(w http.ResponseWriter, r *http.Request) {
 		LabelZH: req.LabelZH, LabelEN: req.LabelEN, Scope: req.Scope,
 	}, req.Aliases, req.MetadataIDs)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	tag, err := s.store.GetTag(r.Context(), newID)
@@ -188,7 +188,7 @@ func (s *Server) handleSplitTag(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTagAlias(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	var req struct {
@@ -196,7 +196,7 @@ func (s *Server) handleTagAlias(w http.ResponseWriter, r *http.Request) {
 		Action string `json:"action"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if strings.TrimSpace(req.Alias) == "" {
@@ -209,7 +209,7 @@ func (s *Server) handleTagAlias(w http.ResponseWriter, r *http.Request) {
 		err = s.store.AttachTagAlias(r.Context(), id, req.Alias)
 	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	tag, err := s.store.GetTag(r.Context(), id)

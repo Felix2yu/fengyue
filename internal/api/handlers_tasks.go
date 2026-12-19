@@ -43,7 +43,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	t, err := s.store.GetTask(r.Context(), id)
@@ -57,7 +57,7 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTaskLogs(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	logs, err := s.store.ListTaskLogs(r.Context(), id, intQuery(r, "limit"))
@@ -74,7 +74,7 @@ func (s *Server) handleTaskBatch(w http.ResponseWriter, r *http.Request) {
 		Action  string  `json:"action"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if batchTooLarge(w, len(req.TaskIDs)) {
@@ -94,7 +94,7 @@ func (s *Server) handleTaskBatch(w http.ResponseWriter, r *http.Request) {
 			newID, e := s.store.RetryTask(r.Context(), id)
 			if e != nil {
 				// 不静默：跳过的任务逐条带上原因，否则调用方只看到数字对不上。
-				failed = append(failed, map[string]any{"id": id, "reason": e.Error()})
+				failed = append(failed, map[string]any{"id": id, "reason": errorReason(e)})
 				continue
 			}
 			newIDs = append(newIDs, newID)
@@ -126,7 +126,7 @@ func (s *Server) handleWorkerControl(w http.ResponseWriter, r *http.Request) {
 		Paused *bool `json:"paused"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRequestError(w, err)
 		return
 	}
 	if req.Paused != nil {
