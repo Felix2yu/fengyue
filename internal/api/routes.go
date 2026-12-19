@@ -4,6 +4,8 @@ import "net/http"
 
 func (s *Server) routes() {
 	m := s.mux
+	// /healthz 是跨仓库统一探活入口（见 .github/docs/api-contract.md），/api/health 保留为别名。
+	m.HandleFunc("GET /healthz", s.handleHealth)
 	m.HandleFunc("GET /api/health", s.handleHealth)
 	m.HandleFunc("GET /api/agent-guide", s.handleAgentGuide)
 	m.HandleFunc("POST /api/auth/login", s.handleLogin)

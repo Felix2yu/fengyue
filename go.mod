@@ -1,6 +1,6 @@
 module github.com/Felix2yu/fengyue
 
-go 1.26.0
+go 1.27
 
 require (
 	github.com/antchfx/htmlquery v1.3.7
