@@ -448,6 +448,17 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 			s.writeIndex(w)
 			return
 		}
+		switch {
+		case path == "sw.js" || path == "registerSW.js":
+			// Service Worker 与注册脚本必须每次回源校验，不能进长期缓存
+			w.Header().Set("Cache-Control", "no-cache")
+		case strings.HasSuffix(path, ".webmanifest"):
+			// Go 内置 MIME 表不认 .webmanifest，不显式声明会被嗅探成纯文本
+			w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+		case strings.HasPrefix(path, "assets/"):
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		http.FileServer(http.FS(s.static)).ServeHTTP(w, r)
 		return
 	}
@@ -473,6 +484,7 @@ func (s *Server) writeIndex(w http.ResponseWriter) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(data); err != nil {
 		log.Printf("写前端入口失败: %v", err)
