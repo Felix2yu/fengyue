@@ -252,8 +252,8 @@ func stripHTML(raw string) string {
 }
 
 func registerAvsox() {
-	Register(&funcScraper{p: Profile{ID: "avsox", Name: "AVSOX", DefaultURL: "https://avsox.click"}, fetch: func(ctx context.Context, q Query, c *Client) (map[string]any, error) {
-		base := firstNonEmpty(q.BaseURL, "https://avsox.click")
+	Register(&funcScraper{p: Profile{ID: "avsox", Name: "AVSOX", DefaultURL: "https://avsox.shop"}, fetch: func(ctx context.Context, q Query, c *Client) (map[string]any, error) {
+		base := firstNonEmpty(q.BaseURL, "https://avsox.shop")
 		shell, err := c.GetText(ctx, base+"/cn/", q.Headers, q.Cookies, false)
 		if err != nil {
 			if isNotFound(err) {

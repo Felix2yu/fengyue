@@ -16,6 +16,7 @@ type ruleScraper struct {
 	results string
 	href    string
 	title   string
+	accept  func(title string, q Query) bool
 	headers map[string]string
 	cookies map[string]string
 	limit   int
@@ -70,6 +71,9 @@ func (s *ruleScraper) Fetch(ctx context.Context, q Query, c *Client) (map[string
 		}
 		href := xfirst(item, s.href)
 		if href == "" {
+			continue
+		}
+		if s.accept != nil && !s.accept(xfirst(item, s.title), q) {
 			continue
 		}
 		candidate := absURL(start, href)

@@ -52,30 +52,10 @@ func init() {
 }
 
 func registerAirav() {
-	labels := []string{"caribbeancom", "1pondo", "10musume", "pacopacomama"}
-	strip := func(number string) string {
-		folded := strings.ToLower(number)
-		for _, label := range labels {
-			if !strings.HasPrefix(folded, label) {
-				continue
-			}
-			rest := number[len(label):]
-			if strings.HasPrefix(rest, "_") || strings.HasPrefix(rest, "-") {
-				rest = rest[1:]
-			} else if rest == "" || !strings.HasPrefix(rest, "0") && !strings.ContainsAny(rest[:1], "0123456789") {
-				continue
-			}
-			if rest != "" {
-				return rest
-			}
-		}
-		return number
-	}
+	const defaultBase = "https://airav.io"
 	Register(&ruleScraper{
-		p:       Profile{ID: "airav", Name: "Airav", DefaultURL: "https://airav.io"},
-		results: `//div[contains(@class,"oneVideo")]`,
-		href:    `.//a/@href`,
-		title:   `string(.//h5)`,
+		p: Profile{ID: "airav", Name: "Airav", DefaultURL: defaultBase},
+		// search 直接返回命中的详情地址，交给 Fetch 按详情页解析。
 		search: func(ctx context.Context, q Query, c *Client) (string, error) {
 			terms := []string{q.Number}
 			if m := regexp.MustCompile(`(?i)fc2-?ppv-?(\d+)|fc2-?(\d+)`).FindStringSubmatch(q.Number); len(m) > 2 {
@@ -84,9 +64,12 @@ func registerAirav() {
 					id = m[2]
 				}
 				terms = append([]string{"FC2-PPV-" + id}, terms...)
+			} else if _, bare := splitSourceLabel(q.Number); bare != q.Number {
+				terms = append(terms, bare)
 			}
+			base := strings.TrimRight(firstNonEmpty(q.BaseURL, defaultBase), "/")
 			for _, term := range terms {
-				u := "https://airav.io/search_result?kw=" + url.QueryEscape(term)
+				u := base + "/search_result?kw=" + url.QueryEscape(term)
 				body, err := c.GetText(ctx, u, ruleHeaders(nil, q.Headers), q.Cookies, false)
 				if err != nil {
 					if isNotFound(err) {
@@ -103,22 +86,24 @@ func registerAirav() {
 					href := xfirst(item, `.//a/@href`)
 					heading := xfirst(item, `.//h5`)
 					token := leadingToken(heading)
-					if href != "" && numberMatch(strip(token), q.Number) == 2 {
+					if href != "" && matchesSourceNumber(token, q.Number) {
 						return absURL(u, href), nil
 					}
 				}
 			}
 			return "", nil
 		},
-		parse: func(_ context.Context, doc *html.Node, detailURL, number string, _ Query, _ *Client) (map[string]any, error) {
-			pageNumber := strip(xfirst(doc, `//li[contains(text(),"番")]/span/text()`))
+		parse: func(_ context.Context, doc *html.Node, detailURL, _ string, _ Query, _ *Client) (map[string]any, error) {
+			pageNumber := xfirst(doc, `//li[contains(text(),"番")]/span/text()`)
+			_, pageNumber = splitSourceLabel(pageNumber)
 			heading := xfirst(doc, `//div[contains(@class,"video-title")]//h1/text()`)
 			if pageNumber == "" || heading == "" {
 				return nil, nil
 			}
 			fields := map[string]any{"number": pageNumber}
 			token := leadingToken(heading)
-			if numberMatch(strip(token), number) == 2 {
+			_, tokenNumber := splitSourceLabel(token)
+			if numberMatch(tokenNumber, pageNumber) == 2 {
 				fields["title"] = strings.TrimSpace(heading[len(token):])
 			} else {
 				fields["title"] = heading
@@ -266,17 +251,38 @@ func registerGetchu() {
 	})
 }
 
+// iqqtvNumberFromTitle 取详情标题末段的番号：剥除来源名前缀与 -PPV 标记。
+func iqqtvNumberFromTitle(title string) string {
+	parts := strings.Fields(title)
+	number := title
+	if len(parts) > 1 {
+		number = parts[len(parts)-1]
+	}
+	_, bare := splitSourceLabel(number)
+	return strings.Trim(strings.ReplaceAll(bare, "-PPV", ""), " _-")
+}
+
 func registerIqqtv() {
+	const defaultBase = "https://iqqbl.com"
 	excluded := []string{"克破", "无码破解", "無碼破解", "无码流出", "無碼流出"}
 	Register(&ruleScraper{
-		p:       Profile{ID: "iqqtv", Name: "IQQTV", DefaultURL: "https://iqqbl.com"},
+		p:       Profile{ID: "iqqtv", Name: "IQQTV", DefaultURL: defaultBase},
 		results: `//span[@class="title"]`,
 		href:    `./a/@href`,
 		title:   `./a/@title`,
 		limit:   30,
 		headers: map[string]string{"Accept-Language": "zh-CN,zh;q=0.9"},
+		accept: func(title string, q Query) bool {
+			for _, token := range strings.Fields(title) {
+				if matchesSourceNumber(token, q.Number) {
+					return true
+				}
+			}
+			return false
+		},
 		search: func(ctx context.Context, q Query, _ *Client) (string, error) {
-			return "https://iqqbl.com/cn/search.php?kw=" + url.QueryEscape(q.Number), nil
+			base := strings.TrimRight(firstNonEmpty(q.BaseURL, defaultBase), "/")
+			return base + "/cn/search.php?kw=" + url.QueryEscape(q.Number), nil
 		},
 		parse: func(_ context.Context, doc *html.Node, detailURL, _ string, _ Query, _ *Client) (map[string]any, error) {
 			title := xfirst(doc, `//h1[@class="h4 b"]/text()`)
@@ -284,11 +290,10 @@ func registerIqqtv() {
 				return nil, nil
 			}
 			number := xfirst(doc, `//div[@class="number"]/text()`)
-			if number == "" {
-				parts := strings.Fields(title)
-				number = parts[len(parts)-1]
-				number = strings.NewReplacer("_1pondo_", "", "1pondo_", "", "caribbeancom-", "", "caribbeancom", "", "-PPV", "").Replace(number)
-				number = strings.Trim(number, " _-")
+			if number != "" {
+				_, number = splitSourceLabel(number)
+			} else {
+				number = iqqtvNumberFromTitle(title)
 			}
 			if len(strings.Fields(title)) > 1 {
 				parts := strings.Fields(title)
