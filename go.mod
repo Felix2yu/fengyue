@@ -3,7 +3,7 @@ module github.com/Felix2yu/fengyue
 go 1.27
 
 require (
-	github.com/antchfx/htmlquery v1.3.7
+	github.com/antchfx/htmlquery v1.4.0
 	github.com/deepteams/webp v1.2.9
 	github.com/gorilla/websocket v1.5.3
 	github.com/robfig/cron/v3 v3.0.1
@@ -14,7 +14,7 @@ require (
 )
 
 require (
-	github.com/antchfx/xpath v1.3.9 // indirect
+	github.com/antchfx/xpath v1.4.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/golang/groupcache v0.0.0-20210331224755-41bb18bfe9da // indirect
 	github.com/google/uuid v1.6.0 // indirect
