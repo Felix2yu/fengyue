@@ -22,6 +22,7 @@ import (
 
 	"github.com/Felix2yu/fengyue/internal/apperr"
 	"github.com/Felix2yu/fengyue/internal/config"
+	fengyuemcp "github.com/Felix2yu/fengyue/internal/mcp"
 	"github.com/Felix2yu/fengyue/internal/resource"
 	"github.com/Felix2yu/fengyue/internal/store"
 	"github.com/Felix2yu/fengyue/internal/task"
@@ -117,6 +118,8 @@ func New(cfg config.Config, st *store.Store, engine *task.Engine) (*Server, erro
 		return nil, err
 	}
 	s.routes()
+	// MCP 与 REST 共用同一令牌门禁（authMiddleware 一并校验 /mcp）。
+	s.mux.Handle("/mcp", fengyuemcp.HTTPHandler(&fengyuemcp.Deps{Store: st, Engine: engine}))
 	return s, nil
 }
 
@@ -245,7 +248,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !strings.HasPrefix(r.URL.Path, "/api/") {
+		if !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -132,6 +132,28 @@ BACKUP_SQLITE_CMD=/app/fengyue backup
 
 `backup` 子命令在初始化存储前拦截，`VACUUM INTO` 输出一致性快照到 stdout，日志走 stderr。
 
+## MCP（AI 客户端接入）
+
+`/mcp` 使用官方 `github.com/modelcontextprotocol/go-sdk` 暴露 MCP 服务（Streamable HTTP，无状态 JSON 响应），与 `/api/*` 共用 `Authorization: Bearer <FENGYUE_TOKEN>` 门禁。
+
+- **工具（20 个）**：元数据 `metadata_list` / `metadata_search` / `metadata_get` / `metadata_scrape` / `metadata_update` / `metadata_adopt_source` / `metadata_set_locks`；标签与演员 `tags_list` / `tag_merge` / `actors_list` / `actor_scrape`；媒体库 `libraries_list` / `library_scan` / `library_organize`；任务 `tasks_list` / `task_logs` / `tasks_batch`；订阅 `feeds_list` / `feed_fetch`；统计 `stats_get`。不可撤销或大范围写操作（采用来源、合并标签、批量删除等）默认只返回 `dryRun` 预览，需 `confirm=true` 才执行。
+- **资源**：`fengyue://agent-guide`（接入说明原文，与 `/api/agent-guide` 同源）、`fengyue://stats`、`fengyue://tasks/failed`。
+- **提示词**：`scrape_missing`、`tag_normalize`、`organize_library`。
+
+客户端配置示例（未配置令牌时省略 `headers`）：
+
+```json
+{
+  "mcpServers": {
+    "fengyue": {
+      "type": "http",
+      "url": "http://localhost:8787/mcp",
+      "headers": { "Authorization": "Bearer <FENGYUE_TOKEN>" }
+    }
+  }
+}
+```
+
 ## 验证
 
 ```bash
