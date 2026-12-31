@@ -1,6 +1,12 @@
 allowBuilds:
   esbuild: true
 
-# 修复 Dependabot 告警：js-yaml <4.3.3（high，经 @eslint/eslintrc 引入）
+# 修复 Dependabot 告警：
+# - js-yaml <4.3.3（high，经 @eslint/eslintrc 引入）
+# - minimatch <11.0.25（medium，经 eslint/glob 引入）
+# - glob <15.0.14（medium/low，经 workbox-build 引入）
 overrides:
   js-yaml@>=4.0.0 <4.3.3: ^4.3.3
+  minimatch@>=7.0.0 <11.0.25: ^11.0.25
+  glob@>=9.2.0 <15.0.14: ^15.0.14
+  semver@>=6.0.0 <6.3.2: ^6.3.2
