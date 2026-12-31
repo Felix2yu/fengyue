@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -31,7 +30,7 @@ type CDPRenderer struct {
 // uaOverrideWarned 让「CDP 不支持 UA 覆盖」只告警一次，避免每个页面刷屏。
 var uaOverrideWarned atomic.Bool
 
-var uaChromeRE = regexp.MustCompile(`Chrome/(\d+)`)
+var uaChromeRE = mustRe(`Chrome/(\d+)`)
 
 // NewCDPRenderer 解析 FENGYUE_CDP_URL；空地址返回 nil 表示不启用渲染。
 func NewCDPRenderer(raw string) (*CDPRenderer, error) {

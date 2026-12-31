@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Felix2yu/fengyue/internal/model"
@@ -283,24 +284,25 @@ func (s *Server) handleOrganizeLibrary(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "handleOrganizeLibrary", err)
 		return
 	}
+	activePayloads, err := s.store.ActiveTaskPayloads(r.Context(), "organize")
+	if err != nil {
+		s.internalError(w, "handleOrganizeLibrary", err)
+		return
+	}
 	queued, skipped := 0, 0
 	for _, row := range rows {
-		payload := map[string]any{"media_file_id": row.ID}
-		b, err := json.Marshal(payload)
-		if err != nil {
-			skipped++
-			continue
-		}
+		// 与 enqueue 的 map 序列化结果保持一致（单键、整数），省掉逐行 Marshal。
+		payloadStr := `{"media_file_id":` + strconv.FormatInt(row.ID, 10) + `}`
 		// 已有同参数的排队 / 运行中任务时不再重复入队，避免连点造成多次搬移。
-		active, err := s.store.HasActiveTaskWithPayload(r.Context(), "organize", string(b))
-		if err != nil || active {
+		if activePayloads[payloadStr] {
 			skipped++
 			continue
 		}
-		if _, err := s.enqueue(r.Context(), "organize", payload, 5); err != nil {
+		if _, err := s.enqueue(r.Context(), "organize", json.RawMessage(payloadStr), 5); err != nil {
 			skipped++
 			continue
 		}
+		activePayloads[payloadStr] = true
 		queued++
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"queued": queued, "skipped": skipped})

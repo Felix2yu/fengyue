@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -54,8 +55,13 @@ func Signature(root string, exts map[string]bool) (string, error) {
 		return "", err
 	}
 	sort.Strings(entries)
-	sum := sha256.Sum256([]byte(strings.Join(entries, "\n")))
-	return hex.EncodeToString(sum[:]), nil
+	// 逐条写入哈希：省掉 Join 出的整串与转 []byte 的两份全量拷贝。
+	h := sha256.New()
+	for _, e := range entries {
+		_, _ = io.WriteString(h, e)
+		_, _ = io.WriteString(h, "\n")
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Due 判断某个库是否「有活动且目录变化」。无活动标记时直接返回 false，

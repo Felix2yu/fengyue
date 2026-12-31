@@ -2,14 +2,13 @@ package builtin
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 )
 
 var (
-	dateRE      = regexp.MustCompile(`(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})`)
-	compactDate = regexp.MustCompile(`^(\d{4})(\d{2})(\d{2})$`)
+	dateRE      = mustRe(`(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})`)
+	compactDate = mustRe(`^(\d{4})(\d{2})(\d{2})$`)
 )
 
 // Normalize 把适配器输出的字段收成上层聚合可直接消费的形态：

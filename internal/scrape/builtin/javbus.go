@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"github.com/antchfx/htmlquery"
@@ -16,7 +15,7 @@ type javBusScraper struct{}
 
 func init() { Register(javBusScraper{}) }
 
-var javBusCoverRE = regexp.MustCompile(`/(pics|imgs)/cover/([^/]+?)(?:_b)?\.jpg`)
+var javBusCoverRE = mustRe(`/(pics|imgs)/cover/([^/]+?)(?:_b)?\.jpg`)
 
 func (javBusScraper) Profile() Profile {
 	return Profile{

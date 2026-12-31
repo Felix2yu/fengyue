@@ -255,6 +255,26 @@ func (s *Store) HasActiveTaskWithPayload(ctx context.Context, taskType, payload 
 	return n > 0, err
 }
 
+// ActiveTaskPayloads 返回某类任务当前排队/运行中的全部 payload 集合，
+// 供批量入队时一次性查重，避免逐行查询。
+func (s *Store) ActiveTaskPayloads(ctx context.Context, taskType string) (map[string]bool, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT payload FROM tasks
+		WHERE type=? AND status IN ('pending','running')`, taskType)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out[p] = true
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) AppendTaskLog(ctx context.Context, taskID int64, level, text string) error {
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO task_logs(task_id,level,text,at) VALUES(?,?,?,?)`, taskID, level, text, now())
 	return err

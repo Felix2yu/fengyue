@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Felix2yu/fengyue/internal/libraryscan"
@@ -645,15 +646,39 @@ func (e *Engine) handleCleanup(ctx context.Context, t *model.Task, log func(stri
 	return model.JSONMap{"removed_resources": removed}, nil
 }
 
+type compiledPattern struct {
+	re  *regexp.Regexp
+	err error
+}
+
+var (
+	patternCacheMu sync.Mutex
+	patternCache   = map[string]compiledPattern{}
+)
+
+const patternCacheLimit = 256
+
 func compilePattern(expr string) (*regexp.Regexp, error) {
 	if strings.TrimSpace(expr) == "" {
 		return nil, nil
 	}
+	patternCacheMu.Lock()
+	if cached, ok := patternCache[expr]; ok {
+		patternCacheMu.Unlock()
+		return cached.re, cached.err
+	}
+	patternCacheMu.Unlock()
 	re, err := regexp.Compile(expr)
 	if err != nil {
-		return nil, fmt.Errorf("非法正则 %q: %w", expr, err)
+		err = fmt.Errorf("非法正则 %q: %w", expr, err)
 	}
-	return re, nil
+	patternCacheMu.Lock()
+	if len(patternCache) >= patternCacheLimit {
+		clear(patternCache)
+	}
+	patternCache[expr] = compiledPattern{re: re, err: err}
+	patternCacheMu.Unlock()
+	return re, err
 }
 
 // compilePatterns 编译一组规则；非法正则通过 onErr 如实上报，不再静默忽略，

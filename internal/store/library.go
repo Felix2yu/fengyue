@@ -296,7 +296,7 @@ func (s *Store) ListMediaPathRows(ctx context.Context, libraryID int64) ([]Media
 		return nil, err
 	}
 	defer rows.Close()
-	out := []MediaPathRow{}
+	out := make([]MediaPathRow, 0, 1024)
 	for rows.Next() {
 		var r MediaPathRow
 		if err := rows.Scan(&r.ID, &r.Path); err != nil {

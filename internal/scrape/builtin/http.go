@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -20,7 +19,7 @@ import (
 )
 
 // metaCharsetRE 匹配 HTML 里声明的字符集，供非 UTF-8 页面转码。
-var metaCharsetRE = regexp.MustCompile(`(?i)<meta[^>]+charset=["']?([a-z0-9_-]+)`)
+var metaCharsetRE = mustRe(`(?i)<meta[^>]+charset=["']?([a-z0-9_-]+)`)
 
 // defaultAcceptLanguage 同时用于直连请求与 CDP 的 UA 覆盖，避免两处声明不同语言偏好。
 const defaultAcceptLanguage = "zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7"

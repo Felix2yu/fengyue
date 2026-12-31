@@ -16,8 +16,8 @@ type javDBScraper struct{}
 
 func init() { Register(javDBScraper{}) }
 
-var javDBScoreRE = regexp.MustCompile(`(\d+(?:\.\d+)?)`)
-var javDBRuntimeRE = regexp.MustCompile(`(\d+)`)
+var javDBScoreRE = mustRe(`(\d+(?:\.\d+)?)`)
+var javDBRuntimeRE = mustRe(`(\d+)`)
 
 func (javDBScraper) Profile() Profile {
 	return Profile{

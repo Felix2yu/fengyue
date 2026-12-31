@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -13,7 +12,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-var runtimeDigitsRE = regexp.MustCompile(`\d+`)
+var runtimeDigitsRE = mustRe(`\d+`)
 
 // queryAll 执行写死在代码里的 XPath 查询；查询本身是常量，出错只可能来自
 // 文档解析异常，这里记日志并返回空列表，不再把错误吞进 _。
@@ -58,7 +57,7 @@ func registerAirav() {
 		// search 直接返回命中的详情地址，交给 Fetch 按详情页解析。
 		search: func(ctx context.Context, q Query, c *Client) (string, error) {
 			terms := []string{q.Number}
-			if m := regexp.MustCompile(`(?i)fc2-?ppv-?(\d+)|fc2-?(\d+)`).FindStringSubmatch(q.Number); len(m) > 2 {
+			if m := mustRe(`(?i)fc2-?ppv-?(\d+)|fc2-?(\d+)`).FindStringSubmatch(q.Number); len(m) > 2 {
 				id := m[1]
 				if id == "" {
 					id = m[2]
@@ -190,7 +189,7 @@ func registerFreejavbt() {
 			if title == "" {
 				return nil, nil
 			}
-			title = regexp.MustCompile(`\s*(?:免費AV在線看|免费AV在线看|Watch for free|Смотреть онлайн)\s*$`).ReplaceAllString(title, "")
+			title = mustRe(`\s*(?:免費AV在線看|免费AV在线看|Watch for free|Смотреть онлайн)\s*$`).ReplaceAllString(title, "")
 			if len(number) <= len(title) && strings.EqualFold(title[:len(number)], number) {
 				title = strings.TrimSpace(title[len(number):])
 			}
@@ -201,7 +200,7 @@ func registerFreejavbt() {
 				if i := strings.Index(text, ":"); i >= 0 {
 					text = strings.TrimSpace(text[i+1:])
 				}
-				if regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`).MatchString(text) {
+				if mustRe(`^\d{4}-\d{2}-\d{2}$`).MatchString(text) {
 					if _, ok := fields["release_date"]; !ok {
 						fields["release_date"] = text
 					}
@@ -480,7 +479,7 @@ func registerJavLibrary() {
 			}
 			fields := map[string]any{"number": found}
 			scoreText := xfirst(doc, `//span[@class="score"]/text()`)
-			if match := regexp.MustCompile(`\(([\d.]+)\)`).FindStringSubmatch(scoreText); len(match) > 1 {
+			if match := mustRe(`\(([\d.]+)\)`).FindStringSubmatch(scoreText); len(match) > 1 {
 				fields["score"] = match[1]
 				fields["score_max"] = 10
 			}
@@ -502,7 +501,7 @@ func registerFC2Club() {
 	Register(&ruleScraper{
 		p: Profile{ID: "fc2club", Name: "FC2Club", DefaultURL: "https://fc2club.top"},
 		search: func(_ context.Context, q Query, _ *Client) (string, error) {
-			num := regexp.MustCompile(`(?i)fc2[-_]?(?:ppv[-_]?)?`).ReplaceAllString(q.Number, "")
+			num := mustRe(`(?i)fc2[-_]?(?:ppv[-_]?)?`).ReplaceAllString(q.Number, "")
 			return "https://fc2club.top/html/FC2-" + num + ".html", nil
 		},
 		parse: func(_ context.Context, doc *html.Node, detailURL, _ string, _ Query, _ *Client) (map[string]any, error) {
@@ -511,14 +510,14 @@ func registerFC2Club() {
 				return nil, nil
 			}
 			num := ""
-			if m := regexp.MustCompile(`FC2-(\d+)`).FindStringSubmatch(detailURL); len(m) > 1 {
+			if m := mustRe(`FC2-(\d+)`).FindStringSubmatch(detailURL); len(m) > 1 {
 				num = m[1]
 			}
 			fields := map[string]any{"number": "FC2-" + num, "title": title}
 			release := ""
 			for _, raw := range xall(doc, `//p/text()`) {
 				if strings.Contains(raw, "日期") {
-					if m := regexp.MustCompile(`(\d{4}[-/]\d{2}[-/]\d{2})`).FindStringSubmatch(raw); len(m) > 1 {
+					if m := mustRe(`(\d{4}[-/]\d{2}[-/]\d{2})`).FindStringSubmatch(raw); len(m) > 1 {
 						release = m[1]
 					}
 					break
@@ -537,7 +536,7 @@ func registerFC2PPVDB() {
 	Register(&ruleScraper{
 		p: Profile{ID: "fc2ppvdb", Name: "FC2PPVDB", DefaultURL: "https://fc2ppvdb.com"},
 		search: func(_ context.Context, q Query, _ *Client) (string, error) {
-			num := regexp.MustCompile(`(?i)fc2[-_]?(?:ppv[-_]?)?`).ReplaceAllString(q.Number, "")
+			num := mustRe(`(?i)fc2[-_]?(?:ppv[-_]?)?`).ReplaceAllString(q.Number, "")
 			return "https://fc2ppvdb.com/articles/" + num, nil
 		},
 		parse: func(_ context.Context, doc *html.Node, detailURL, _ string, _ Query, _ *Client) (map[string]any, error) {
@@ -546,7 +545,7 @@ func registerFC2PPVDB() {
 				return nil, nil
 			}
 			num := ""
-			if m := regexp.MustCompile(`/articles/(\d+)`).FindStringSubmatch(detailURL); len(m) > 1 {
+			if m := mustRe(`/articles/(\d+)`).FindStringSubmatch(detailURL); len(m) > 1 {
 				num = m[1]
 			}
 			fields := map[string]any{"number": "FC2-" + num, "title": title}
@@ -563,7 +562,7 @@ func registerKin8() {
 	Register(&ruleScraper{
 		p: Profile{ID: "kin8", Name: "KIN8", DefaultURL: "https://www.kin8tengoku.com"},
 		search: func(_ context.Context, q Query, _ *Client) (string, error) {
-			m := regexp.MustCompile(`(?i)^KIN8(?:TENGOKU)?[-_ ]?(\d+)$`).FindStringSubmatch(strings.TrimSpace(q.Number))
+			m := mustRe(`(?i)^KIN8(?:TENGOKU)?[-_ ]?(\d+)$`).FindStringSubmatch(strings.TrimSpace(q.Number))
 			if len(m) < 2 {
 				return "", nil
 			}
@@ -579,7 +578,7 @@ func registerKin8() {
 				return nil, nil
 			}
 			num := ""
-			if m := regexp.MustCompile(`/movie/(\d+)`).FindStringSubmatch(detailURL); len(m) > 1 {
+			if m := mustRe(`/movie/(\d+)`).FindStringSubmatch(detailURL); len(m) > 1 {
 				num = m[1]
 			}
 			fields := map[string]any{"number": num, "title": title}

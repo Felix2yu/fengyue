@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -19,9 +18,9 @@ type mgStageScraper struct{}
 func init() { Register(mgStageScraper{}) }
 
 var (
-	mgLocRE    = regexp.MustCompile(`(?s)<loc>\s*https?://[^<]*?/product/product_detail/([^/\s<]+)/\s*</loc>`)
-	mgTailRE   = regexp.MustCompile(`(\d+)\s*$`)
-	mgDetailRE = regexp.MustCompile(`/product/product_detail/([^/]+)/`)
+	mgLocRE    = mustRe(`(?s)<loc>\s*https?://[^<]*?/product/product_detail/([^/\s<]+)/\s*</loc>`)
+	mgTailRE   = mustRe(`(\d+)\s*$`)
+	mgDetailRE = mustRe(`/product/product_detail/([^/]+)/`)
 )
 
 var mgSitemaps = []string{
@@ -175,10 +174,20 @@ func (s mgStageScraper) keyword(ctx context.Context, term, number, base string, 
 
 var catalogs = mgCatalog{byBase: map[string]*mgCatalogEntry{}}
 
+// 索引上限：正常索引远小于此；超限说明站点结构异常，宁可不缓存也别把内存吃满。
+const (
+	maxMGCatalogKeys      = 100_000
+	maxMGCatalogBaseCount = 4
+)
+
 func (s mgStageScraper) fromIndex(ctx context.Context, number, base string, cookies map[string]string, c *Client) (string, bool) {
 	catalogs.mu.Lock()
 	entry := catalogs.byBase[base]
 	if entry == nil {
+		if len(catalogs.byBase) >= maxMGCatalogBaseCount {
+			// base 通常来自配置且只有一个；超出则整体淘汰，避免多 base 累积常驻。
+			catalogs.byBase = map[string]*mgCatalogEntry{}
+		}
 		entry = &mgCatalogEntry{byTail: map[string][]string{}}
 		catalogs.byBase[base] = entry
 	}
@@ -187,24 +196,14 @@ func (s mgStageScraper) fromIndex(ctx context.Context, number, base string, cook
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	if time.Since(entry.fetchedAt) >= 24*time.Hour && time.Now().After(entry.retryAt) {
-		payloads := make([][]byte, 0, len(mgSitemaps))
-		for _, shard := range mgSitemaps {
-			payload, err := c.GetBytes(ctx, base+"/"+shard, nil, cookies)
-			if err != nil {
-				entry.retryAt = time.Now().Add(10 * time.Minute)
-				break
-			}
-			payloads = append(payloads, payload)
-		}
-		if len(payloads) == len(mgSitemaps) {
-			index, err := parseMGCatalog(payloads)
-			if err == nil {
-				entry.byTail = index
-				entry.fetchedAt = time.Now()
-				entry.retryAt = time.Time{}
-			} else {
-				entry.retryAt = time.Now().Add(10 * time.Minute)
-			}
+		// 逐 shard 取回→解压→解析→释放：不再同时持有所有分片原文与解压副本。
+		found, err := fetchMGCatalog(ctx, base, cookies, c)
+		if err == nil {
+			entry.byTail = found
+			entry.fetchedAt = time.Now()
+			entry.retryAt = time.Time{}
+		} else {
+			entry.retryAt = time.Now().Add(10 * time.Minute)
 		}
 	}
 	found := entry.byTail[withoutLeadingDigits(number)]
@@ -218,6 +217,40 @@ func (s mgStageScraper) fromIndex(ctx context.Context, number, base string, cook
 	return base + "/product/product_detail/" + found[index] + "/", false
 }
 
+// fetchMGCatalog 逐分片拉取并构建索引：一个分片解析完即可回收，
+// 峰值只有单个分片的解压结果，而不是全部分片的副本。
+func fetchMGCatalog(ctx context.Context, base string, cookies map[string]string, c *Client) (map[string][]string, error) {
+	found := map[string][]string{}
+	for _, shard := range mgSitemaps {
+		payload, err := c.GetBytes(ctx, base+"/"+shard, nil, cookies)
+		if err != nil {
+			return nil, err
+		}
+		decoded, err := mgDecode(payload)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Contains(decoded, []byte("<loc>")) {
+			return nil, fmt.Errorf("MGCatalog 分片缺少 <loc>")
+		}
+		for _, m := range mgLocRE.FindAllSubmatch(decoded, -1) {
+			number := string(m[1])
+			key := withoutLeadingDigits(number)
+			if len(found) >= maxMGCatalogKeys && found[key] == nil {
+				return nil, fmt.Errorf("MGCatalog 条目超过上限 %d", maxMGCatalogKeys)
+			}
+			if !contains(found[key], number) {
+				found[key] = append(found[key], number)
+			}
+		}
+	}
+	for key := range found {
+		sort.Strings(found[key])
+	}
+	return found, nil
+}
+
+// parseMGCatalog 保留原签名供测试使用（同样走逐片解析）。
 func parseMGCatalog(payloads [][]byte) (map[string][]string, error) {
 	found := map[string][]string{}
 	for _, payload := range payloads {
@@ -231,6 +264,9 @@ func parseMGCatalog(payloads [][]byte) (map[string][]string, error) {
 		for _, m := range mgLocRE.FindAllSubmatch(decoded, -1) {
 			number := string(m[1])
 			key := withoutLeadingDigits(number)
+			if len(found) >= maxMGCatalogKeys && found[key] == nil {
+				return nil, fmt.Errorf("MGCatalog 条目超过上限 %d", maxMGCatalogKeys)
+			}
 			if !contains(found[key], number) {
 				found[key] = append(found[key], number)
 			}

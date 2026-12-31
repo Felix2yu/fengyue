@@ -41,6 +41,11 @@ type Server struct {
 	mux        *http.ServeMux
 	static     fs.FS
 	loginGate  *loginGate
+
+	// index.html 启动后读一次缓存，避免每个首页请求都整文件 io.ReadAll。
+	indexOnce sync.Once
+	indexHTML []byte
+	indexErr  error
 }
 
 // loginGate 限制同一来源 IP 的登录失败频率，防止短 token 被在线爆破。
@@ -475,21 +480,27 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) writeIndex(w http.ResponseWriter) {
-	f, err := s.static.Open("index.html")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "前端入口不可用")
-		return
-	}
-	defer f.Close()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		s.internalError(w, "writeIndex", err)
+	s.indexOnce.Do(func() {
+		f, err := s.static.Open("index.html")
+		if err != nil {
+			s.indexErr = err
+			return
+		}
+		defer f.Close()
+		s.indexHTML, s.indexErr = io.ReadAll(f)
+	})
+	if s.indexErr != nil {
+		if os.IsNotExist(s.indexErr) {
+			writeError(w, http.StatusInternalServerError, "前端入口不可用")
+		} else {
+			s.internalError(w, "writeIndex", s.indexErr)
+		}
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(data); err != nil {
+	if _, err := w.Write(s.indexHTML); err != nil {
 		log.Printf("写前端入口失败: %v", err)
 	}
 }

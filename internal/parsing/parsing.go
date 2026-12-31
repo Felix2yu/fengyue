@@ -53,6 +53,9 @@ func ParseNumber(text string) string {
 // looseNumber 允许字母数字与连字符/下划线的规范形态，用于兜住 FC2-PPV-123456 这类多段番号。
 var looseNumber = regexp.MustCompile(`^[A-Z0-9]{2,20}(?:[-_][A-Z0-9]{1,10})*$`)
 
+// cnBracketPattern 去掉名称里的括号备注片段（各语种括号混用）。
+var cnBracketPattern = regexp.MustCompile(`[\[\(（【][^\]\)）】]*[\]\)）】]`)
+
 // NormalizeNumber 把用户输入收敛成入库番号；无法识别时返回空串。
 // 建档、批量导入与刮削都走这里，避免「无效番号也建了档」。
 func NormalizeNumber(text string) string {
@@ -287,7 +290,7 @@ func ParseChineseName(base string) ChineseInfo {
 		}
 	}
 	rest := cnActorPattern.ReplaceAllString(base, " ")
-	rest = regexp.MustCompile(`[\[\(（【][^\]\)）】]*[\]\)）】]`).ReplaceAllString(rest, " ")
+	rest = cnBracketPattern.ReplaceAllString(rest, " ")
 	tags := make([]string, 0, 6)
 	for _, token := range cnSeparators.Split(rest, -1) {
 		token = strings.TrimSpace(token)

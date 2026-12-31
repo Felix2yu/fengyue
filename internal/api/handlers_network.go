@@ -16,6 +16,9 @@ import (
 	"github.com/Felix2yu/fengyue/internal/scrape/builtin"
 )
 
+// networkCheckHTTPClient 复用连接池，网络自检不再每次请求新建 http.Client。
+var networkCheckHTTPClient = &http.Client{Timeout: 8 * time.Second}
+
 type networkCheck struct {
 	Name    string `json:"name"`
 	Type    string `json:"type"`
@@ -40,8 +43,11 @@ func (s *Server) handleNetworkCheck(w http.ResponseWriter, r *http.Request) {
 		checks = append(checks, c)
 		mu.Unlock()
 	}
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := networkCheckHTTPClient
+	sem := make(chan struct{}, 8)
 	probe := func(name, typ, target string) {
+		sem <- struct{}{}
+		defer func() { <-sem }()
 		start := time.Now()
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodHead, target, nil)
 		if err != nil {

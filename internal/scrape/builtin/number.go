@@ -1,14 +1,13 @@
 package builtin
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 )
 
-var leadingDigitsRE = regexp.MustCompile(`^\d+`)
+var leadingDigitsRE = mustRe(`^\d+`)
 
 // foldNumber 把番号折成比较键：NFKC、大写、只保留字母数字。
 func foldNumber(s string) string {

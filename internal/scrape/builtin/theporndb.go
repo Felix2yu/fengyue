@@ -3,7 +3,6 @@ package builtin
 import (
 	"context"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -53,7 +52,7 @@ type tpdbRecord struct {
 	Background *tpdbMedia `json:"background"`
 }
 
-var tpdbDateRE = regexp.MustCompile(`(\d{4})-?(\d{2})-?(\d{2})`)
+var tpdbDateRE = mustRe(`(\d{4})-?(\d{2})-?(\d{2})`)
 
 func (thePornDBScraper) Profile() Profile {
 	return Profile{

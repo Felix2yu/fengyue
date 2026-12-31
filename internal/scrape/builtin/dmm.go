@@ -14,11 +14,11 @@ type dmmScraper struct{}
 func init() { Register(dmmScraper{}) }
 
 var (
-	dmmNumberRE  = regexp.MustCompile(`([a-z]+)-?(\d+)`)
-	dmmDetailRE1 = regexp.MustCompile(`detailUrl\\":\\"(.*?)\\"`)
-	dmmDetailRE2 = regexp.MustCompile(`"detailUrl":"(.*?)"`)
-	dmmSampleRE  = regexp.MustCompile(`-(\d+)\.jpg$`)
-	dmmCIDPathRE = regexp.MustCompile(`(?:cid|id|content)=([^/&?]+)`)
+	dmmNumberRE  = mustRe(`([a-z]+)-?(\d+)`)
+	dmmDetailRE1 = mustRe(`detailUrl\\":\\"(.*?)\\"`)
+	dmmDetailRE2 = mustRe(`"detailUrl":"(.*?)"`)
+	dmmSampleRE  = mustRe(`-(\d+)\.jpg$`)
+	dmmCIDPathRE = mustRe(`(?:cid|id|content)=([^/&?]+)`)
 )
 
 const dmmDigitalQuery = `query FetchDigitalContent($id: ID!) {
@@ -308,7 +308,7 @@ func nameOf(item *dmmName) string {
 
 func dmmDate(value string) string {
 	value = strings.ReplaceAll(value, "/", "-")
-	if m := regexp.MustCompile(`(\d{4}-\d{1,2}-\d{1,2})`).FindString(value); m != "" {
+	if m := mustRe(`(\d{4}-\d{1,2}-\d{1,2})`).FindString(value); m != "" {
 		return m
 	}
 	return ""
@@ -333,14 +333,14 @@ func dmmHighRes(raw string) string {
 
 func dmmCIDToNumber(cid string, retail bool) string {
 	if retail {
-		cleaned := regexp.MustCompile(`^(?:d\d+|\d+)`).ReplaceAllString(cid, "")
-		if regexp.MustCompile(`^[a-z]`).MatchString(cleaned) {
+		cleaned := mustRe(`^(?:d\d+|\d+)`).ReplaceAllString(cid, "")
+		if mustRe(`^[a-z]`).MatchString(cleaned) {
 			cid = cleaned
 		}
 	}
-	cid = regexp.MustCompile(`^[a-z]_\d+`).ReplaceAllString(cid, "")
-	cid = regexp.MustCompile(`(?:so|sp|tk|hd|hhb|hib)$`).ReplaceAllString(cid, "")
-	m := regexp.MustCompile(`(\d*[a-z]+)(0*)(\d+)`).FindStringSubmatch(cid)
+	cid = mustRe(`^[a-z]_\d+`).ReplaceAllString(cid, "")
+	cid = mustRe(`(?:so|sp|tk|hd|hhb|hib)$`).ReplaceAllString(cid, "")
+	m := mustRe(`(\d*[a-z]+)(0*)(\d+)`).FindStringSubmatch(cid)
 	if m == nil {
 		return strings.ToUpper(cid)
 	}

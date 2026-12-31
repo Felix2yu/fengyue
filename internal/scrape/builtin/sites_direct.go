@@ -117,7 +117,7 @@ func jav321Links(doc *html.Node, label string) []string {
 func registerCaribbeancom() {
 	Register(&funcScraper{p: Profile{ID: "caribbeancom", Name: "CaribbeanCom", DefaultURL: "https://www.caribbeancom.com"}, fetch: func(ctx context.Context, q Query, c *Client) (map[string]any, error) {
 		number := strings.TrimSpace(q.Number)
-		if !regexp.MustCompile(`^\d{6}-\d{3}$`).MatchString(number) {
+		if !mustRe(`^\d{6}-\d{3}$`).MatchString(number) {
 			return nil, nil
 		}
 		base := firstNonEmpty(q.BaseURL, "https://www.caribbeancom.com")
@@ -137,7 +137,7 @@ func registerCaribbeancom() {
 		if title == "" {
 			return nil, nil
 		}
-		if m := regexp.MustCompile(`movie_id['"]?\s*:\s*['"]([0-9]{6}-[0-9]{3})['"]`).FindStringSubmatch(body); len(m) > 1 && !strings.EqualFold(m[1], number) {
+		if m := mustRe(`movie_id['"]?\s*:\s*['"]([0-9]{6}-[0-9]{3})['"]`).FindStringSubmatch(body); len(m) > 1 && !strings.EqualFold(m[1], number) {
 			return nil, nil
 		}
 		fields := map[string]any{"number": number, "title": title, "studio": "カリビアンコム"}
@@ -160,7 +160,7 @@ func registerCaribbeancom() {
 func registerHeyzo() {
 	Register(&funcScraper{p: Profile{ID: "heyzo", Name: "HEYZO", DefaultURL: "https://www.heyzo.com"}, fetch: func(ctx context.Context, q Query, c *Client) (map[string]any, error) {
 		prefix, suffix, ok := strings.Cut(strings.TrimSpace(q.Number), "-")
-		if !ok || !strings.EqualFold(prefix, "heyzo") || !regexp.MustCompile(`^\d{4}$`).MatchString(suffix) {
+		if !ok || !strings.EqualFold(prefix, "heyzo") || !mustRe(`^\d{4}$`).MatchString(suffix) {
 			return nil, nil
 		}
 		base := firstNonEmpty(q.BaseURL, "https://www.heyzo.com")
@@ -200,7 +200,7 @@ func registerHeyzo() {
 		fields["series"] = xfirst(doc, `//span[normalize-space()="シリーズ"]/following-sibling::a/text()`)
 		for _, label := range []string{"配信日", "配信期間"} {
 			raw := xfirst(doc, fmt.Sprintf(`//span[normalize-space()="%s"]/following-sibling::text()`, label))
-			if m := regexp.MustCompile(`(\d{4})年(\d{1,2})月(\d{1,2})日`).FindStringSubmatch(raw); len(m) > 3 {
+			if m := mustRe(`(\d{4})年(\d{1,2})月(\d{1,2})日`).FindStringSubmatch(raw); len(m) > 3 {
 				fields["release_date"] = fmt.Sprintf("%s-%02s-%02s", m[1], pad2(m[2]), pad2(m[3]))
 				break
 			}
@@ -213,7 +213,7 @@ func registerHeyzo() {
 			prefixPart = strings.Split(prefixPart, "/")[0]
 			_ = prefixPart
 			basePath := strings.SplitN(cover, "/images/", 2)[0]
-			for _, index := range uniqueNumbers(regexp.MustCompile(`/gallery/thumbnail_(\d{3})\.jpg`).FindAllString(body, -1)) {
+			for _, index := range uniqueNumbers(mustRe(`/gallery/thumbnail_(\d{3})\.jpg`).FindAllString(body, -1)) {
 				fields["fanart"] = appendString(fields["fanart"], basePath+"/gallery/"+index+".jpg")
 			}
 		}
@@ -231,7 +231,7 @@ func pad2(value string) string {
 func uniqueNumbers(matches []string) []string {
 	seen := make(map[string]bool, len(matches))
 	out := make([]string, 0, len(matches))
-	re := regexp.MustCompile(`(\d{3})`)
+	re := mustRe(`(\d{3})`)
 	for _, match := range matches {
 		found := re.FindString(match)
 		if found != "" && !seen[found] {
@@ -243,7 +243,7 @@ func uniqueNumbers(matches []string) []string {
 }
 
 func ogMeta(body, prop string) string {
-	re := regexp.MustCompile(`<meta property="` + regexp.QuoteMeta(prop) + `" content="([^"]*)"`)
+	re := mustRe(`<meta property="` + regexp.QuoteMeta(prop) + `" content="([^"]*)"`)
 	if m := re.FindStringSubmatch(body); len(m) > 1 {
 		return strings.TrimSpace(m[1])
 	}
@@ -261,7 +261,7 @@ func registerH4610Family() {
 	for _, site := range sites {
 		s := site
 		Register(&funcScraper{p: Profile{ID: s.id, Name: s.name, DefaultURL: s.base}, fetch: func(ctx context.Context, q Query, c *Client) (map[string]any, error) {
-			m := regexp.MustCompile(`(?i)^(H4610|C0930|H0930)-([A-Za-z0-9]+)$`).FindStringSubmatch(strings.TrimSpace(q.Number))
+			m := mustRe(`(?i)^(H4610|C0930|H0930)-([A-Za-z0-9]+)$`).FindStringSubmatch(strings.TrimSpace(q.Number))
 			if len(m) < 3 || !strings.EqualFold(m[1], s.prefix) {
 				return nil, nil
 			}
@@ -273,7 +273,7 @@ func registerH4610Family() {
 				}
 				return nil, err
 			}
-			own := regexp.MustCompile(`movie_id\s*:\s*'([A-Za-z0-9]+)'`).FindStringSubmatch(body)
+			own := mustRe(`movie_id\s*:\s*'([A-Za-z0-9]+)'`).FindStringSubmatch(body)
 			if len(own) < 2 || !strings.EqualFold(own[1], m[2]) {
 				return nil, nil
 			}
@@ -304,7 +304,7 @@ func registerH4610Family() {
 }
 
 func parseJSONLD(body string) map[string]any {
-	re := regexp.MustCompile(`(?s)<script type="application/ld\+json">(.*?)</script>`)
+	re := mustRe(`(?s)<script type="application/ld\+json">(.*?)</script>`)
 	m := re.FindStringSubmatch(body)
 	if len(m) < 2 {
 		return nil
@@ -362,7 +362,7 @@ func ldNames(value any) []string {
 
 func registerFC2() {
 	Register(&funcScraper{p: Profile{ID: "fc2", Name: "FC2", DefaultURL: "https://adult.contents.fc2.com"}, fetch: func(ctx context.Context, q Query, c *Client) (map[string]any, error) {
-		id := regexp.MustCompile(`(?i)^(?:FC2-?PPV-?|FC2-?)?(\d+)$`).FindStringSubmatch(strings.TrimSpace(q.Number))
+		id := mustRe(`(?i)^(?:FC2-?PPV-?|FC2-?)?(\d+)$`).FindStringSubmatch(strings.TrimSpace(q.Number))
 		if len(id) < 2 {
 			return nil, nil
 		}
@@ -414,7 +414,7 @@ func firstOf(value any) string {
 }
 
 func releaseFromText(raw string) string {
-	m := regexp.MustCompile(`(\d{4}/\d{1,2}/\d{1,2})`).FindStringSubmatch(raw)
+	m := mustRe(`(\d{4}/\d{1,2}/\d{1,2})`).FindStringSubmatch(raw)
 	if len(m) < 2 {
 		return ""
 	}
@@ -466,11 +466,11 @@ func registerAvbase() {
 }
 
 func workKey(value string) string {
-	compact := regexp.MustCompile(`[^0-9a-z]+`).ReplaceAllString(strings.ToLower(value), "")
-	parts := regexp.MustCompile(`\d+|[a-z]+`).FindAllString(compact, -1)
+	compact := mustRe(`[^0-9a-z]+`).ReplaceAllString(strings.ToLower(value), "")
+	parts := mustRe(`\d+|[a-z]+`).FindAllString(compact, -1)
 	var b strings.Builder
 	for _, part := range parts {
-		if regexp.MustCompile(`^\d+$`).MatchString(part) {
+		if mustRe(`^\d+$`).MatchString(part) {
 			var n int
 			if _, err := fmt.Sscanf(part, "%d", &n); err == nil {
 				b.WriteString(fmt.Sprint(n))
@@ -489,7 +489,7 @@ func avbaseForms(number string) []string {
 		forms = append(forms, plain)
 	}
 	if !strings.Contains(number, "-") {
-		if m := regexp.MustCompile(`^([A-Za-z]+)(\d+)$`).FindStringSubmatch(plain); len(m) > 2 {
+		if m := mustRe(`^([A-Za-z]+)(\d+)$`).FindStringSubmatch(plain); len(m) > 2 {
 			forms = append(forms, m[1]+"-"+m[2])
 		}
 	}
@@ -540,7 +540,7 @@ func avbaseWorkPath(work map[string]any) string {
 }
 
 func nextDataProps(body string) map[string]any {
-	re := regexp.MustCompile(`(?s)<script id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
+	re := mustRe(`(?s)<script id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
 	m := re.FindStringSubmatch(body)
 	if len(m) < 2 {
 		return nil
@@ -566,7 +566,7 @@ func avbaseFields(work map[string]any, detail string) map[string]any {
 		"title":  asString(work["title"]),
 		"plot":   asString(work["description"]),
 	}
-	if date := regexp.MustCompile(`(\d{4}) (\w{3}) (\d{1,2})`).FindStringSubmatch(asString(work["min_date"])); len(date) > 3 {
+	if date := mustRe(`(\d{4}) (\w{3}) (\d{1,2})`).FindStringSubmatch(asString(work["min_date"])); len(date) > 3 {
 		months := map[string]string{"Jan": "01", "Feb": "02", "Mar": "03", "Apr": "04", "May": "05", "Jun": "06", "Jul": "07", "Aug": "08", "Sep": "09", "Oct": "10", "Nov": "11", "Dec": "12"}
 		if month := months[date[2]]; month != "" {
 			fields["release_date"] = fmt.Sprintf("%s-%s-%s", date[1], month, pad2(date[3]))

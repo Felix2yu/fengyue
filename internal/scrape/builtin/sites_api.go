@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -29,7 +28,7 @@ var d2passSites = []struct {
 func registerD2PassFamily() {
 	for _, site := range d2passSites {
 		s := site
-		pattern := regexp.MustCompile(s.pattern)
+		pattern := mustRe(s.pattern)
 		Register(&funcScraper{p: Profile{ID: s.id, Name: s.name, DefaultURL: s.base}, fetch: func(ctx context.Context, q Query, c *Client) (map[string]any, error) {
 			number := strings.TrimSpace(q.Number)
 			if !pattern.MatchString(number) {
@@ -169,7 +168,7 @@ func registerWPWorksFamily() {
 	for _, site := range wpWorksSites {
 		s := site
 		Register(&funcScraper{p: Profile{ID: s.id, Name: s.name, DefaultURL: s.base}, fetch: func(ctx context.Context, q Query, c *Client) (map[string]any, error) {
-			slug := regexp.MustCompile(`[^0-9a-z]`).ReplaceAllString(strings.ToLower(q.Number), "")
+			slug := mustRe(`[^0-9a-z]`).ReplaceAllString(strings.ToLower(q.Number), "")
 			if slug == "" {
 				return nil, nil
 			}
@@ -229,7 +228,7 @@ func wpPublisher(site struct {
 	id, name, base, rest, studio, publisher string
 	publishers                              map[string]string
 }, slug string) string {
-	match := regexp.MustCompile(`^[a-z]+`).FindString(strings.ToLower(slug))
+	match := mustRe(`^[a-z]+`).FindString(strings.ToLower(slug))
 	if site.publishers != nil {
 		if value, ok := site.publishers[match]; ok {
 			return value
@@ -239,7 +238,7 @@ func wpPublisher(site struct {
 }
 
 func numberFromSlug(slug string) string {
-	match := regexp.MustCompile(`^([a-z]+)(\d+)([a-z]*)$`).FindStringSubmatch(strings.ToLower(slug))
+	match := mustRe(`^([a-z]+)(\d+)([a-z]*)$`).FindStringSubmatch(strings.ToLower(slug))
 	if len(match) < 2 {
 		return strings.ToUpper(slug)
 	}
@@ -247,7 +246,7 @@ func numberFromSlug(slug string) string {
 }
 
 func stripHTML(raw string) string {
-	text := regexp.MustCompile(`<[^>]*>`).ReplaceAllString(raw, "")
+	text := mustRe(`<[^>]*>`).ReplaceAllString(raw, "")
 	return strings.TrimSpace(text)
 }
 
@@ -429,7 +428,7 @@ func registerPrestige() {
 			return nil, nil
 		}
 		fields := map[string]any{
-			"number":       regexp.MustCompile(`(?i)^(?:GOOE)?`).ReplaceAllString(skuID, ""),
+			"number":       mustRe(`(?i)^(?:GOOE)?`).ReplaceAllString(skuID, ""),
 			"title":        asString(product["title"]),
 			"release_date": strings.SplitN(firstNonEmpty(asString(product["mgsStartAt"]), asString(product["createdAt"])), "T", 2)[0],
 			"runtime":      product["playTime"],
@@ -495,7 +494,7 @@ func registerOfficial() {
 		if domain == "" {
 			return nil, nil
 		}
-		compact := regexp.MustCompile(`[^0-9a-z]+`).ReplaceAllString(strings.ToLower(q.Number), "")
+		compact := mustRe(`[^0-9a-z]+`).ReplaceAllString(strings.ToLower(q.Number), "")
 		detail := "https://" + domain + "/works/detail/" + compact
 		body, err := c.GetText(ctx, detail, q.Headers, q.Cookies, false)
 		if err != nil {
@@ -509,7 +508,7 @@ func registerOfficial() {
 			return nil, err
 		}
 		numberField := xfirst(doc, `//div[@class="th"][contains(text(),"品番")]/following-sibling::div[@class="td"]//p/text()`)
-		number := regexp.MustCompile(`[A-Z]+\d+`).FindString(numberField)
+		number := mustRe(`[A-Z]+\d+`).FindString(numberField)
 		if number == "" {
 			return nil, nil
 		}
@@ -553,8 +552,8 @@ var officialPrefixes = func() []string {
 
 func officialDomain(q Query) string {
 	number := strings.ToUpper(q.Number)
-	cleaned := regexp.MustCompile(`[-_0-9]+`).ReplaceAllString(number, "")
-	if match := regexp.MustCompile(`^[A-Za-z]+`).FindString(cleaned); match != "" {
+	cleaned := mustRe(`[-_0-9]+`).ReplaceAllString(number, "")
+	if match := mustRe(`^[A-Za-z]+`).FindString(cleaned); match != "" {
 		if domain := officialSeriesDomains[strings.ToLower(match)]; domain != "" {
 			return domain
 		}
@@ -578,7 +577,7 @@ func officialTitle(body string) (string, string) {
 		return raw, ""
 	}
 	studio := ""
-	if m := regexp.MustCompile(`【(.+?)】`).FindStringSubmatch(suffix); len(m) > 1 {
+	if m := mustRe(`【(.+?)】`).FindStringSubmatch(suffix); len(m) > 1 {
 		studio = strings.TrimSpace(strings.SplitN(m[1], "(", 2)[0])
 	}
 	return title, studio
