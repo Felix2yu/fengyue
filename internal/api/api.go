@@ -464,7 +464,8 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 			// Go 内置 MIME 表不认 .webmanifest，不显式声明会被嗅探成纯文本
 			w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
-		case strings.HasPrefix(path, "assets/"):
+		case strings.HasPrefix(path, "_app/immutable/"):
+			// SvelteKit 把带内容哈希的产物放在 _app/immutable/ 下，可长期缓存
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		http.FileServer(http.FS(s.static)).ServeHTTP(w, r)

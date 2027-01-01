@@ -6,6 +6,9 @@
 # 只留一个 .gitkeep：让没跑过 scripts/build.sh 的机器上 //go:embed all:dist 也能编译
 !/internal/web/dist/.gitkeep
 /web/dist/
+# SvelteKit 生成的路由/类型产物（qingye/guanfu 同款锚定）
+/web/.svelte-kit/
+/web/.svelte-check/
 
 # 依赖
 /web/node_modules/

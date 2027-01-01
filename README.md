@@ -1,6 +1,6 @@
 # 风月 —— Docker 形态的自托管影片元数据服务
 
-风月是 Docker 形态的自托管影片元数据服务，实现番号发现、多源字段择优刮削、SQLite 本地持久化、任务队列、订阅与定时调度、NFO/图片整理、Web 管理界面。后端为 Go，前端为 React + TypeScript + Vite + Tailwind，单二进制内嵌前端。
+风月是 Docker 形态的自托管影片元数据服务，实现番号发现、多源字段择优刮削、SQLite 本地持久化、任务队列、订阅与定时调度、NFO/图片整理、Web 管理界面。后端为 Go，前端为 Svelte 5（SvelteKit 3 + adapter-static）+ TypeScript + Tailwind，单二进制内嵌前端。
 
 ## 功能范围与裁剪
 
